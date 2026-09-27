@@ -4,6 +4,7 @@ import android.content.Context;
 import android.text.TextUtils;
 
 import com.github.catvod.bean.Class;
+import com.github.catvod.bean.Filter;
 import com.github.catvod.bean.Result;
 import com.github.catvod.bean.Vod;
 import com.github.catvod.crawler.Spider;
@@ -13,32 +14,33 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 电影天堂采集站爬虫 (caiji.dyttzyapi.com)
- * 基于 MacCMS 标准采集API实现
+ * 基于 MacCMS 标准采集 API
  *
- * API 说明:
- * - 基础URL: https://caiji.dyttzyapi.com/api.php/provide/vod/at/json/
- * - 获取分类: ?ac=list
- * - 分类列表: ?ac=list&t={type_id}&pg={page}
- * - 详情:     ?ac=detail&ids={vod_id}
- * - 搜索:     ?ac=list&wd={keyword}&pg={page}
+ * 分类结构:
+ *  大分类 (顶 tab)            小分类 (筛选)
+ *   1 电影片          →       6 动作片 / 7 喜剧片 / 8 爱情片 / 9 科幻片 / 10 恐怖片 /
+ *                             11 剧情片 / 12 战争片 / 20 记录片 / 34 伦理片 / 37 动画片
+ *   2 连续剧          →      13 国产剧 / 14 香港剧 / 15 韩国剧 / 16 欧美剧 / 21 台湾剧 /
+ *                             22 日本剧 / 23 海外剧 / 24 泰国剧
+ *   3 综艺片          →      25 大陆综艺 / 26 港台综艺 / 27 日韩综艺 / 28 欧美综艺
+ *   4 动漫片          →      29 国产动漫 / 30 日韩动漫 / 31 欧美动漫 / 32 港台动漫 / 33 海外动漫
+ *  36 短剧 (提升)       (无子分类, 直接取 t=36)
  *
- * 支持功能:
- * - 首页推荐 (homeContent)
- * - 大分类 + 小分类 (分类嵌套)
- * - 分类分页列表 (categoryContent)
- * - 详情页信息 (detailContent)
- * - 多播放线路解析 (vod_play_from / vod_play_url)
- * - 关键词搜索 + 搜索分页 (searchContent)
+ * 注意: MacCMS API 父级 type_id 返回空数据, 必须传子分类 type_id 才能取到列表
  */
 public class Dyttzy extends Spider {
 
@@ -50,12 +52,21 @@ public class Dyttzy extends Spider {
         HEADER.put("Referer", "https://caiji.dyttzyapi.com/");
     }
 
-    /** 分类缓存, 避免每次都请求 */
-    private List<Class> classCache = null;
+    // ---------- 分类缓存 ----------
+    /** 所有原始分类 JSON */
+    private List<JsonObject> rawClassCache = null;
+    /** 大分类列表 (给顶 tab 用) */
+    private List<Class> topClassCache = null;
+    /** 子分类筛选器 (给 filters 用) */
+    private LinkedHashMap<String, List<Filter>> filterCache = null;
+    /** 父级 → 第一个子分类 ID 的映射 */
+    private Map<String, String> firstChildMapCache = null;
+
+    /** 强制提升为大分类的 type_id (原挂在 type_pid 下, 独立成顶 tab) */
+    private static final Set<String> TOP_LEVEL_OVERRIDE = new HashSet<>(Arrays.asList("36"));
 
     @Override
     public void init(Context context, String extend) throws Exception {
-        // 预留: 可通过 extend 配置备用域名 / UA / 分类映射等
         if (!TextUtils.isEmpty(extend)) {
             JsonObject ext = Json.safeObject(extend);
             if (ext.has("header")) {
@@ -70,34 +81,35 @@ public class Dyttzy extends Spider {
 
     @Override
     public String homeContent(boolean filter) throws Exception {
-        // 1. 获取分类 (大分类 + 小分类)
-        List<Class> classes = getClasses();
+        initClassCache();
 
-        // 2. 首页推荐视频 (取最新列表第一页)
         JsonObject data = requestApi("ac=list&pg=1");
         List<Vod> list = parseVodList(data);
 
-        // 3. 解析分页信息
-        int page = 1, pagecount = parseInt(data, "pagecount"), limit = parseInt(data, "limit"), total = parseInt(data, "total");
-
-        return Result.string(classes, list);
+        return Result.string(topClassCache, list, filterCache);
     }
 
     // ==================== 分类列表 ====================
 
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
-        // 构造请求参数
+        initClassCache();
+
+        // 解析最终使用的 type_id
+        String realTid = resolveTid(tid, extend);
+
         StringBuilder params = new StringBuilder();
         params.append("ac=list");
-        if (!TextUtils.isEmpty(tid) && !"0".equals(tid)) {
-            params.append("&t=").append(tid);
+        if (!TextUtils.isEmpty(realTid)) {
+            params.append("&t=").append(realTid);
         }
         params.append("&pg=").append(pg);
 
-        // 支持扩展筛选参数 (排序 / 时间 / 年份 / 地区等, MacCMS标准)
+        // extend 里剩余的参数拼到 URL (MacCMS 标准筛选: year, area, h 等)
         if (extend != null) {
             for (Map.Entry<String, String> e : extend.entrySet()) {
+                // "t" 已经用 realTid 处理过了, 跳过
+                if ("t".equals(e.getKey())) continue;
                 params.append("&").append(e.getKey()).append("=").append(e.getValue());
             }
         }
@@ -105,7 +117,7 @@ public class Dyttzy extends Spider {
         JsonObject data = requestApi(params.toString());
         List<Vod> list = parseVodList(data);
 
-        int page = parseInt(data, "pagecount") > 0 ? Integer.parseInt(pg) : 1;
+        int page = Integer.parseInt(pg);
         int pagecount = parseInt(data, "pagecount");
         int limit = parseInt(data, "limit");
         int total = parseInt(data, "total");
@@ -113,6 +125,23 @@ public class Dyttzy extends Spider {
         if (pagecount <= 0 && total > 0) pagecount = (int) Math.ceil(total / (double) limit);
 
         return Result.get().vod(list).page(page, pagecount, limit, total).string();
+    }
+
+    /**
+     * 解析真正传给 MacCMS 的 type_id
+     * 优先级: extend.t > 当前 tid (如果已经是子级) > 找第一个子分类
+     */
+    private String resolveTid(String tid, HashMap<String, String> extend) {
+        // 1. 筛选器显式选了子分类 → extend.t 就是子 type_id, 直接用
+        if (extend != null && extend.containsKey("t") && !TextUtils.isEmpty(extend.get("t"))) {
+            return extend.get("t");
+        }
+        // 2. tid 是父级 tab → 转到第一个子分类 (否则 MacCMS 父级返回空)
+        if (!TextUtils.isEmpty(tid) && firstChildMapCache.containsKey(tid)) {
+            return firstChildMapCache.get(tid);
+        }
+        // 3. 兜底: 原 tid 本身
+        return tid;
     }
 
     // ==================== 详情页 ====================
@@ -126,10 +155,7 @@ public class Dyttzy extends Spider {
         JsonArray list = data.has("list") ? data.getAsJsonArray("list") : null;
         if (list == null || list.size() == 0) return Result.error("未找到视频");
 
-        JsonObject item = list.get(0).getAsJsonObject();
-        Vod vod = buildVodFromDetail(item);
-
-        return Result.string(vod);
+        return Result.string(buildVodFromDetail(list.get(0).getAsJsonObject()));
     }
 
     // ==================== 搜索 ====================
@@ -146,7 +172,7 @@ public class Dyttzy extends Spider {
         JsonObject data = requestApi("ac=list&wd=" + key + "&pg=" + pg);
         List<Vod> list = parseVodList(data);
 
-        int page = parseInt(data, "pagecount") > 0 ? Integer.parseInt(pg) : 1;
+        int page = Integer.parseInt(pg);
         int pagecount = parseInt(data, "pagecount");
         int limit = parseInt(data, "limit");
         int total = parseInt(data, "total");
@@ -158,66 +184,125 @@ public class Dyttzy extends Spider {
 
     // ==================== 播放解析 ====================
 
+    /** 解析页里找 m3u8 的正则 (绝对 or 相对) */
+    private static final Pattern PATTERN_M3U8_ABS = Pattern.compile("https?://[^\"'\\s<>]+\\.m3u8[^\"'\\s<>]*");
+    private static final Pattern PATTERN_M3U8_REL = Pattern.compile("([\"'/][^\"'\\s<>]+\\.m3u8[^\"'\\s<>]*)");
+
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
-        // DYTT 的播放地址直接返回 m3u8, 但域名可能被替换 (vip.dytt-*), 这里做兼容处理
         String url = id;
-        if (!TextUtils.isEmpty(url) && url.startsWith("http")) {
-            // 部分旧域名替换 (站点公告提到)
-            url = url.replace("vip.dytt-watch.com", "vip.dytt-broadcast.com")
-                    .replace("vod.dyttjiexi.com/?url=", "");
-            // 如果带解析接口前缀, 直接返回原始m3u8
+        if (TextUtils.isEmpty(url)) return Result.error("空URL");
+
+        // 兼容域名替换
+        url = url.replace("vip.dytt-watch.com", "vip.dytt-broadcast.com")
+                .replace("vod.dyttjiexi.com/?url=", "");
+
+        // 1) 已经是直链 (m3u8 / mp4 / flv / mpd) → 直接返回
+        if (isDirectMediaUrl(url)) {
+            return Result.get().url(url).m3u8().string();
         }
-        return Result.get().url(url).m3u8().string();
+
+        // 2) HTML 解析页 → 再请求一次, 提取 m3u8 真链
+        String html = OkHttp.string(url, HEADER);
+        if (TextUtils.isEmpty(html)) return Result.error("解析页无响应");
+
+        // 先找绝对 URL
+        Matcher abs = PATTERN_M3U8_ABS.matcher(html);
+        if (abs.find()) {
+            return Result.get().url(abs.group(0)).m3u8().string();
+        }
+        // 再找相对路径, 拼回绝对 URL
+        Matcher rel = PATTERN_M3U8_REL.matcher(html);
+        if (rel.find()) {
+            String relPath = rel.group(1);
+            if (relPath.startsWith("//")) {
+                return Result.get().url("https:" + relPath).m3u8().string();
+            }
+            String absUrl = buildAbsoluteUrl(url, relPath);
+            return Result.get().url(absUrl).m3u8().string();
+        }
+        return Result.error("解析页内未找到 m3u8");
     }
 
-    // ==================== 分类构建 (大分类 + 小分类) ====================
+    private boolean isDirectMediaUrl(String url) {
+        String lower = url.toLowerCase();
+        return lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".flv") || lower.contains(".mpd");
+    }
 
-    private List<Class> getClasses() throws Exception {
-        if (classCache != null && !classCache.isEmpty()) return classCache;
-
-        // 通过 ac=list 获取分类树, MacCMS 会同时返回 list + class 字段
-        JsonObject data = requestApi("ac=list&pg=1");
-        if (!data.has("class")) return new ArrayList<>();
-
-        JsonArray classArr = data.getAsJsonArray("class");
-
-        // 第一遍: 收集所有分类
-        List<Class> all = new ArrayList<>();
-        for (JsonElement e : classArr) {
-            JsonObject c = e.getAsJsonObject();
-            String typeId = getStr(c, "type_id");
-            String typeName = getStr(c, "type_name");
-            all.add(new Class(typeId, typeName));
+    private String buildAbsoluteUrl(String base, String rel) {
+        if (rel.startsWith("http")) return rel;
+        try {
+            URI b = URI.create(base);
+            String host = b.getScheme() + "://" + b.getHost() + (b.getPort() > 0 ? ":" + b.getPort() : "");
+            if (rel.startsWith("/")) return host + rel;
+            String path = b.getPath();
+            int slash = path.lastIndexOf('/');
+            String dir = slash >= 0 ? path.substring(0, slash + 1) : "/";
+            return host + dir + rel;
+        } catch (Exception e) {
+            return base + rel;
         }
+    }
 
-        // 第二遍: 按 type_pid 分组, 构建 大分类$$$小分类 的 CatVod 协议格式
-        // CatVod 支持: 主分类 (有 typeFlag="1") -> 小分类跟在同一 list 后面
-        // 更简单做法: 直接把所有分类平铺, 用 typeFlag 区分
-        // 但 CatVod 原生支持通过 filters 做二级筛选, 这里做更友好的做法:
-        //   - 返回所有分类, 顶层分类 typeFlag 置 "1" 让客户端识别
-        //   - 用 filters 承载 小分类 的二级筛选
-        // 考虑到 MacCMS 的 list API 同时支持 t=大分类ID 和 t=小分类ID,
-        // 我们把小分类直接当作独立分类返回, 用 typeFlag="2" 标记子分类
+    // ==================== 分类缓存构建 ====================
 
-        // 强制提升为大分类 (独立出来的小分类)
-        // 短剧(36) 原挂在连续剧(2)下, 提升为顶层大分类
-        String[] topLevelOverride = {"36"}; // 需要提升的 type_id
-        Set<String> forcedTop = new HashSet<>(Arrays.asList(topLevelOverride));
+    private void initClassCache() {
+        if (rawClassCache != null) return;
+        try {
+            JsonObject data = requestApi("ac=list&pg=1");
+            if (!data.has("class") || data.getAsJsonArray("class") == null) return;
 
-        // 简化实现: 直接平铺所有分类, 顶层大分类在前, 小分类在后 + typeFlag 标记
-        List<Class> result = new ArrayList<>();
-        for (JsonElement e : classArr) {
-            JsonObject c = e.getAsJsonObject();
-            String typeId = getStr(c, "type_id");
-            String typePid = getStr(c, "type_pid");
-            boolean isTop = "0".equals(typePid) || forcedTop.contains(typeId);
-            Class cls = new Class(typeId, getStr(c, "type_name"), isTop ? "1" : "2");
-            result.add(cls);
+            JsonArray classArr = data.getAsJsonArray("class");
+            rawClassCache = new ArrayList<>();
+            for (JsonElement e : classArr) {
+                rawClassCache.add(e.getAsJsonObject());
+            }
+
+            // 构建顶 tab + 同时收集每个大分类的子分类列表
+            // childMap: 父级 tid → 子分类 (tid, name) 列表
+            Map<String, List<String[]>> childMap = new HashMap<>();
+            topClassCache = new ArrayList<>();
+            for (JsonObject c : rawClassCache) {
+                String typeId = getStr(c, "type_id");
+                String typePid = getStr(c, "type_pid");
+                boolean isTop = "0".equals(typePid) || TOP_LEVEL_OVERRIDE.contains(typeId);
+                if (isTop) {
+                    topClassCache.add(new Class(typeId, getStr(c, "type_name")));
+                    childMap.put(typeId, new ArrayList<>());
+                }
+            }
+            for (JsonObject c : rawClassCache) {
+                String typeId = getStr(c, "type_id");
+                String typePid = getStr(c, "type_pid");
+                boolean isTop = "0".equals(typePid) || TOP_LEVEL_OVERRIDE.contains(typeId);
+                if (!isTop && childMap.containsKey(typePid)) {
+                    childMap.get(typePid).add(new String[]{typeId, getStr(c, "type_name")});
+                }
+            }
+
+            // 构建 filters: key=大分类 tid, value=该分类下的子分类 Filter
+            // CatVod 引擎点哪个 tab 就去 filters.get(tid) 拿筛选器 → 不嵌套了
+            LinkedHashMap<String, List<Filter>> filters = new LinkedHashMap<>();
+            firstChildMapCache = new HashMap<>();
+            for (Class top : topClassCache) {
+                String tid = top.getTypeId();
+                List<String[]> children = childMap.get(tid);
+                if (children == null || children.isEmpty()) {
+                    filters.put(tid, new ArrayList<>());
+                    continue;
+                }
+                List<Filter.Value> values = new ArrayList<>();
+                values.add(new Filter.Value("全部", ""));
+                for (String[] child : children) {
+                    values.add(new Filter.Value(child[1], child[0]));
+                }
+                filters.put(tid, Arrays.asList(new Filter("t", "子分类", values)));
+                firstChildMapCache.put(tid, children.get(0)[0]);
+            }
+            filterCache = filters;
+        } catch (Exception e) {
+            // ignore
         }
-
-        classCache = result;
-        return result;
     }
 
     // ==================== 解析工具 ====================
@@ -235,7 +320,6 @@ public class Dyttzy extends Spider {
             vod.setVodName(getStr(item, "vod_name"));
             vod.setTypeName(getStr(item, "type_name"));
             vod.setVodRemarks(getStr(item, "vod_remarks"));
-            // 列表页可能没有 pic, 兼容处理
             if (item.has("vod_pic") && !getStr(item, "vod_pic").isEmpty()) {
                 vod.setVodPic(getStr(item, "vod_pic"));
             }
@@ -255,40 +339,20 @@ public class Dyttzy extends Spider {
         vod.setVodActor(getStr(item, "vod_actor"));
         vod.setVodDirector(getStr(item, "vod_director"));
         vod.setVodRemarks(getStr(item, "vod_remarks"));
-        // 简介去除 HTML 标签
         String content = getStr(item, "vod_content");
-        if (!TextUtils.isEmpty(content)) {
-            content = content.replaceAll("<[^>]+>", "").trim();
-        } else {
-            content = getStr(item, "vod_blurb").replaceAll("<[^>]+>", "").trim();
-        }
-        vod.setVodContent(content);
-
-        // 多播放线路
-        String playFrom = getStr(item, "vod_play_from");
-        String playUrl = getStr(item, "vod_play_url");
-        // MacCMS 返回的 play_from 用 $$$ 分隔, play_url 对应位置也用 $$$ 分隔线路, # 分隔剧集, $ 分隔名称和URL
-        // 框架约定格式一致, 直接赋值即可
-        vod.setVodPlayFrom(playFrom);
-        vod.setVodPlayUrl(playUrl);
-
+        if (TextUtils.isEmpty(content)) content = getStr(item, "vod_blurb");
+        vod.setVodContent(content.replaceAll("<[^>]+>", "").trim());
+        vod.setVodPlayFrom(getStr(item, "vod_play_from"));
+        vod.setVodPlayUrl(getStr(item, "vod_play_url"));
         return vod;
     }
 
-    // ==================== HTTP 请求 ====================
+    // ==================== HTTP ====================
 
-    /**
-     * 请求 MacCMS 采集 API
-     *
-     * @param params URL query string (不需要带起始 ?)
-     * @return JSON 对象
-     */
     private JsonObject requestApi(String params) {
         String url = API_URL + "?" + params;
         String html = OkHttp.string(url, HEADER);
-        if (TextUtils.isEmpty(html)) {
-            return new JsonObject();
-        }
+        if (TextUtils.isEmpty(html)) return new JsonObject();
         try {
             return Json.safeObject(html);
         } catch (Exception e) {
@@ -302,9 +366,7 @@ public class Dyttzy extends Spider {
         if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) return "";
         JsonElement el = obj.get(key);
         try {
-            if (el.isJsonPrimitive()) {
-                return el.getAsString();
-            }
+            if (el.isJsonPrimitive()) return el.getAsString();
             return el.toString();
         } catch (Exception e) {
             return "";
@@ -316,11 +378,7 @@ public class Dyttzy extends Spider {
         try {
             return Integer.parseInt(obj.get(key).getAsString().trim());
         } catch (Exception e) {
-            try {
-                return obj.get(key).getAsInt();
-            } catch (Exception ex) {
-                return 0;
-            }
+            try { return obj.get(key).getAsInt(); } catch (Exception ex) { return 0; }
         }
     }
 }
