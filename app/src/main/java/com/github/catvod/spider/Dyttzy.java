@@ -284,9 +284,8 @@ public class Dyttzy extends Spider {
         try {
             Map<String, String> picMap = new HashMap<>();
             // MacCMS 采集 API 和网站 HTML 分页规则不同, 循环多页累计覆盖
-            // API pg=1~3 的数据通常落在 HTML page=1~3, 所以从 page=1 开始拉
-            int startPage = Math.max(1, Integer.parseInt(pg));
-            if (startPage > MAX_HTML_PAGES) startPage = 1; // 太深页从 page=1 重新开始
+            int startPage = Math.max(1, pg);
+            if (startPage > MAX_HTML_PAGES) startPage = 1;
             for (int i = 1; i <= MAX_HTML_PAGES; i++) {
                 String url = htmlBase + i + ".html";
                 try {
