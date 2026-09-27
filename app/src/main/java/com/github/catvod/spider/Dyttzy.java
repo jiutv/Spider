@@ -78,12 +78,12 @@ public class Dyttzy extends Spider {
         initClassCache();
 
         JsonObject data = requestApi("ac=list&pg=1");
-        List<Vod> list = parseVodList(data);
+        VodListBundle bundle = parseVodList(data);
 
         // 从首页 HTML 补图片 (MacCMS API 不返回 vod_pic, 拉前 3 页累计覆盖)
-        fillPicsFromHtml(list, SITE_URL + "/index.php/index/index/page/", 1);
+        fillPicsFromHtml(bundle.idMap, SITE_URL + "/index.php/index/index/page/");
 
-        return Result.string(topClassCache, list, filterCache);
+        return Result.string(topClassCache, bundle.list, filterCache);
     }
 
     // ==================== 分类列表 ====================
@@ -108,12 +108,12 @@ public class Dyttzy extends Spider {
         }
 
         JsonObject data = requestApi(params.toString());
-        List<Vod> list = parseVodList(data);
+        VodListBundle bundle = parseVodList(data);
 
         // 从分类页 HTML 补图片 (拉多页累计覆盖 API 分页错位)
         if (!TextUtils.isEmpty(realTid)) {
             String htmlBase = SITE_URL + "/index.php/vod/type/id/" + realTid + "/page/";
-            fillPicsFromHtml(list, htmlBase, Integer.parseInt(pg));
+            fillPicsFromHtml(bundle.idMap, htmlBase);
         }
 
         int page = Integer.parseInt(pg);
@@ -123,7 +123,7 @@ public class Dyttzy extends Spider {
         if (limit <= 0) limit = 20;
         if (pagecount <= 0 && total > 0) pagecount = (int) Math.ceil(total / (double) limit);
 
-        return Result.get().vod(list).page(page, pagecount, limit, total).string();
+        return Result.get().vod(bundle.list).page(page, pagecount, limit, total).string();
     }
 
     private String resolveTid(String tid, HashMap<String, String> extend) {
@@ -162,7 +162,7 @@ public class Dyttzy extends Spider {
         if (TextUtils.isEmpty(key)) return Result.error("关键词不能为空");
 
         JsonObject data = requestApi("ac=list&wd=" + key + "&pg=" + pg);
-        List<Vod> list = parseVodList(data);
+        VodListBundle bundle = parseVodList(data);
 
         int page = Integer.parseInt(pg);
         int pagecount = parseInt(data, "pagecount");
@@ -171,7 +171,7 @@ public class Dyttzy extends Spider {
         if (limit <= 0) limit = 20;
         if (pagecount <= 0 && total > 0) pagecount = (int) Math.ceil(total / (double) limit);
 
-        return Result.get().vod(list).page(page, pagecount, limit, total).string();
+        return Result.get().vod(bundle.list).page(page, pagecount, limit, total).string();
     }
 
     // ==================== 播放解析 ====================
@@ -265,27 +265,18 @@ public class Dyttzy extends Spider {
     /**
      * MacCMS 采集 API 的 list 接口不返回 vod_pic (防爬),
      * 但网站 HTML 的表格行 <th scope="row"> 里同时有 vod_id 和 <img src="pic">.
-     * 循环请求前几页 HTML 累计建 Map, 覆盖 API 分页错位的问题.
+     * 传入的 idMap 是 parseVodList 在解析时用 JSON 字段 "vod_id" 当 key 构建的,
+     * 这样全程不依赖 Vod 类的 getter (Vod 字段全是 private).
      */
     private static final Pattern PATTERN_ROW = Pattern.compile("<th\\s+scope=\"row\"[^>]*>(.*?)</th>", Pattern.DOTALL);
     private static final Pattern PATTERN_VOD_ID_IN_ROW = Pattern.compile("detail/id/(\\d+)");
     private static final Pattern PATTERN_IMG_IN_ROW = Pattern.compile("<img[^>]+src=\"([^\"]+)\"");
-
-    /** 每次补图最多请求的 HTML 页数 (太多会慢, 3页=150张 足够覆盖前 7 屏数据) */
     private static final int MAX_HTML_PAGES = 3;
 
-    /**
-     * @param list      API 返回的视频列表
-     * @param htmlBase  HTML 页面模板, 如 "https://xxx/index.php/vod/type/id/6/page/"
-     * @param pg        当前 API 页码, 用来决定从哪个 HTML 页开始请求
-     */
-    private void fillPicsFromHtml(List<Vod> list, String htmlBase, int pg) {
-        if (list == null || list.isEmpty() || TextUtils.isEmpty(htmlBase)) return;
+    private void fillPicsFromHtml(Map<String, Vod> idMap, String htmlBase) {
+        if (idMap == null || idMap.isEmpty() || TextUtils.isEmpty(htmlBase)) return;
         try {
-            Map<String, String> picMap = new HashMap<>();
-            // MacCMS 采集 API 和网站 HTML 分页规则不同, 循环多页累计覆盖
-            int startPage = Math.max(1, pg);
-            if (startPage > MAX_HTML_PAGES) startPage = 1;
+            // 循环请求前 N 页 HTML, 累计建 vod_id → pic 映射
             for (int i = 1; i <= MAX_HTML_PAGES; i++) {
                 String url = htmlBase + i + ".html";
                 try {
@@ -298,15 +289,13 @@ public class Dyttzy extends Spider {
                         if (!idM.find()) continue;
                         Matcher imgM = PATTERN_IMG_IN_ROW.matcher(row);
                         if (!imgM.find()) continue;
-                        picMap.put(idM.group(1), imgM.group(1));
+                        String vodId = idM.group(1);
+                        Vod target = idMap.get(vodId);
+                        if (target != null) {
+                            target.setVodPic(imgM.group(1));
+                        }
                     }
                 } catch (Exception ignored) {}
-            }
-
-            for (Vod v : list) {
-                if (TextUtils.isEmpty(v.getVodPic()) && picMap.containsKey(v.getVodId())) {
-                    v.setVodPic(picMap.get(v.getVodId()));
-                }
             }
         } catch (Exception e) {
             // ignore
@@ -371,16 +360,28 @@ public class Dyttzy extends Spider {
 
     // ==================== 解析工具 ====================
 
-    private List<Vod> parseVodList(JsonObject data) {
+    /** parseVodList 返回值: list 给 Result, idMap 给 fillPicsFromHtml 按 vod_id 精准命中 */
+    private static class VodListBundle {
+        final List<Vod> list;
+        final Map<String, Vod> idMap;
+        VodListBundle(List<Vod> list, Map<String, Vod> idMap) {
+            this.list = list;
+            this.idMap = idMap;
+        }
+    }
+
+    private VodListBundle parseVodList(JsonObject data) {
         List<Vod> list = new ArrayList<>();
-        if (data == null || !data.has("list")) return list;
+        Map<String, Vod> idMap = new HashMap<>();
+        if (data == null || !data.has("list")) return new VodListBundle(list, idMap);
         JsonArray arr = data.getAsJsonArray("list");
-        if (arr == null) return list;
+        if (arr == null) return new VodListBundle(list, idMap);
 
         for (JsonElement e : arr) {
             JsonObject item = e.getAsJsonObject();
             Vod vod = new Vod();
-            vod.setVodId(getStr(item, "vod_id"));
+            String vodId = getStr(item, "vod_id");
+            vod.setVodId(vodId);
             vod.setVodName(getStr(item, "vod_name"));
             vod.setTypeName(getStr(item, "type_name"));
             vod.setVodRemarks(getStr(item, "vod_remarks"));
@@ -388,8 +389,12 @@ public class Dyttzy extends Spider {
                 vod.setVodPic(getStr(item, "vod_pic"));
             }
             list.add(vod);
+            // 用 JSON 原始字段 "vod_id" 建 Map → 不依赖 Vod 的 getter
+            if (!TextUtils.isEmpty(vodId)) {
+                idMap.put(vodId, vod);
+            }
         }
-        return list;
+        return new VodListBundle(list, idMap);
     }
 
     private Vod buildVodFromDetail(JsonObject item) {
