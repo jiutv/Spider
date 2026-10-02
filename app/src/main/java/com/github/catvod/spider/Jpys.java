@@ -54,7 +54,7 @@ public class Jpys extends Spider {
                 JSONObject filters = new JSONObject();
                 for (int i = 0; i < classes.length(); i++) {
                     String typeId = classes.getJSONObject(i).getString("type_id");
-                    filters.put(typeId, buildFilters());
+                    filters.put(typeId, buildFilters(typeId));
                 }
                 result.put("filters", filters);
             }
@@ -658,31 +658,86 @@ public class Jpys extends Spider {
 
     /**
      * 构建筛选条件
+     * 每个分类有独立的筛选条件（与网站一致）
      */
-    private JSONArray buildFilters() {
+    private JSONArray buildFilters(String typeId) {
         JSONArray filters = new JSONArray();
         try {
-            // 类型筛选
-            JSONObject typeFilter = new JSONObject();
-            typeFilter.put("key", "class");
-            typeFilter.put("name", "类型");
-            JSONArray typeValues = new JSONArray();
-            typeValues.put(new JSONObject().put("n", "全部").put("v", ""));
-            String[] types = {"喜剧", "动作", "爱情", "科幻", "悬疑", "奇幻", "恐怖", "剧情", "犯罪", "动画", "惊悚", "战争", "冒险", "灾难", "伦理", "其他"};
-            for (String t : types) typeValues.put(new JSONObject().put("n", t).put("v", t));
-            typeFilter.put("value", typeValues);
-            filters.put(typeFilter);
+            // ========== 各分类独立筛选定义（与网站HTML一致）==========
+            // 分类1: 电影
+            String[] class1 = {"喜剧", "动作", "爱情", "科幻", "悬疑", "奇幻", "恐怖", "剧情", "犯罪", "动画", "惊悚", "战争", "冒险", "灾难", "伦理", "其他"};
+            String[] area1 = {"中国大陆", "中国香港", "中国台湾", "美国", "日本", "韩国", "印度", "泰国", "英国", "法国", "其他"};
+            String[] year1 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010", "2009~2000"};
+            String[] lang1 = {"国语", "英语", "粤语", "韩语", "日语", "其他"};
+
+            // 分类2: 电视剧
+            String[] class2 = {"古装", "战争", "喜剧", "家庭", "犯罪", "动作", "奇幻", "剧情", "历史", "短片", "其他"};
+            String[] area2 = {"中国大陆", "中国香港", "中国台湾", "日本", "韩国", "美国", "泰国", "其他"};
+            String[] year2 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010"};
+            String[] lang2 = {"国语", "英语", "粤语", "韩语", "日语", "泰语", "其他"};
+
+            // 分类3: 综艺
+            String[] class3 = {"真人秀", "音乐", "脱口秀", "其他"};
+            String[] area3 = {"中国大陆", "中国香港", "中国台湾", "日本", "韩国", "美国", "其他"};
+            String[] year3 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020"};
+            String[] lang3 = {"国语", "英语", "粤语", "韩语", "日语", "其他"};
+
+            // 分类4: 动漫
+            String[] class4 = {"喜剧", "科幻", "热血", "冒险", "动作", "运动", "战争", "动画", "其他"};
+            String[] area4 = {"中国大陆", "日本", "美国", "其他"};
+            String[] year4 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010"};
+            String[] lang4 = {"国语", "英语", "日语", "其他"};
+
+            // 分类88: 短剧
+            String[] class88 = {"逆袭", "甜宠", "虐恋", "穿越", "重生", "剧情", "科幻", "武侠", "爱情", "动作", "战争", "冒险", "其他"};
+            String[] year88 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "更早"};
+
+            // ========== 根据分类ID构建筛选 ==========
+            String[] classArr, areaArr, yearArr, langArr;
+            boolean hasArea, hasLang;
+
+            switch (typeId) {
+                case "1":
+                    classArr = class1; areaArr = area1; yearArr = year1; langArr = lang1;
+                    hasArea = true; hasLang = true; break;
+                case "2":
+                    classArr = class2; areaArr = area2; yearArr = year2; langArr = lang2;
+                    hasArea = true; hasLang = true; break;
+                case "3":
+                    classArr = class3; areaArr = area3; yearArr = year3; langArr = lang3;
+                    hasArea = true; hasLang = true; break;
+                case "4":
+                    classArr = class4; areaArr = area4; yearArr = year4; langArr = lang4;
+                    hasArea = true; hasLang = true; break;
+                case "88":
+                    classArr = class88; areaArr = null; yearArr = year88; langArr = null;
+                    hasArea = false; hasLang = false; break;
+                default:
+                    classArr = class1; areaArr = area1; yearArr = year1; langArr = lang1;
+                    hasArea = true; hasLang = true; break;
+            }
+
+            // 类型筛选 (class -> 网站的 plotList)
+            JSONObject classFilter = new JSONObject();
+            classFilter.put("key", "class");
+            classFilter.put("name", "类型");
+            JSONArray classValues = new JSONArray();
+            classValues.put(new JSONObject().put("n", "全部").put("v", ""));
+            for (String c : classArr) classValues.put(new JSONObject().put("n", c).put("v", c));
+            classFilter.put("value", classValues);
+            filters.put(classFilter);
 
             // 地区筛选
-            JSONObject areaFilter = new JSONObject();
-            areaFilter.put("key", "area");
-            areaFilter.put("name", "地区");
-            JSONArray areaValues = new JSONArray();
-            areaValues.put(new JSONObject().put("n", "全部").put("v", ""));
-            String[] areas = {"中国大陆", "中国香港", "中国台湾", "美国", "日本", "韩国", "印度", "泰国", "英国", "法国", "其他"};
-            for (String a : areas) areaValues.put(new JSONObject().put("n", a).put("v", a));
-            areaFilter.put("value", areaValues);
-            filters.put(areaFilter);
+            if (hasArea) {
+                JSONObject areaFilter = new JSONObject();
+                areaFilter.put("key", "area");
+                areaFilter.put("name", "地区");
+                JSONArray areaValues = new JSONArray();
+                areaValues.put(new JSONObject().put("n", "全部").put("v", ""));
+                for (String a : areaArr) areaValues.put(new JSONObject().put("n", a).put("v", a));
+                areaFilter.put("value", areaValues);
+                filters.put(areaFilter);
+            }
 
             // 年份筛选
             JSONObject yearFilter = new JSONObject();
@@ -690,21 +745,21 @@ public class Jpys extends Spider {
             yearFilter.put("name", "年份");
             JSONArray yearValues = new JSONArray();
             yearValues.put(new JSONObject().put("n", "全部").put("v", ""));
-            String[] years = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010", "2009~2000"};
-            for (String y : years) yearValues.put(new JSONObject().put("n", y).put("v", y));
+            for (String y : yearArr) yearValues.put(new JSONObject().put("n", y).put("v", y));
             yearFilter.put("value", yearValues);
             filters.put(yearFilter);
 
             // 语言筛选
-            JSONObject langFilter = new JSONObject();
-            langFilter.put("key", "lang");
-            langFilter.put("name", "语言");
-            JSONArray langValues = new JSONArray();
-            langValues.put(new JSONObject().put("n", "全部").put("v", ""));
-            String[] langs = {"国语", "英语", "粤语", "韩语", "日语", "其他"};
-            for (String l : langs) langValues.put(new JSONObject().put("n", l).put("v", l));
-            langFilter.put("value", langValues);
-            filters.put(langFilter);
+            if (hasLang) {
+                JSONObject langFilter = new JSONObject();
+                langFilter.put("key", "lang");
+                langFilter.put("name", "语言");
+                JSONArray langValues = new JSONArray();
+                langValues.put(new JSONObject().put("n", "全部").put("v", ""));
+                for (String l : langArr) langValues.put(new JSONObject().put("n", l).put("v", l));
+                langFilter.put("value", langValues);
+                filters.put(langFilter);
+            }
         } catch (Exception e) {
             SpiderDebug.log(e);
         }
