@@ -29,8 +29,12 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.lang.reflect.Field;
+import java.io.IOException;
 
 import okhttp3.FormBody;
 import okhttp3.Request;
@@ -44,6 +48,8 @@ public class FengYe extends Spider {
 
     // ========== 静态Cookie，跨请求共享 ==========
     private static String sessionCookie = "";
+    private static boolean libsLoaded = false;
+    private static boolean tessdataExtracted = false;
 
     private static final String UA = "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36";
 
@@ -178,68 +184,283 @@ public class FengYe extends Spider {
         }
     }
 
-    // ========== 核心：从 jar 内提取 tessdata ==========
-    
+    // ========== 核心：从 jar 内提取 tessdata + 加载 native so ==========
+
     @Override
     public void init(Context context, String extend) throws Exception {
         this.mContext = context;
-        // 首次加载时把 jar 内的训练数据解压到 filesDir
+        // 先加载 native libs（tess-two 依赖 libtess.so, liblept.so 等）
+        loadNativeLibs();
+        // 再提取 tessdata 训练数据
         extractTessData();
         sessionCookie = mergeCookie(sessionCookie, "site_entry", "1");
         fetch("/");
     }
 
     /**
-     * 从 jar 包 resources 目录提取 eng.traineddata 到 filesDir/tessdata/
-     * TessBaseAPI.init(path, "eng") 要求 path/tessdata/eng.traineddata 必须存在
+     * 找到当前 spider jar 的真实文件路径
+     * 通过反射 ClassLoader 拿到 DexPathList.dexElements
      */
-    private void extractTessData() {
-        File targetFile = null;
+    private File findSpiderJar() {
         try {
-            File tessDir = new File(mContext.getFilesDir(), "tessdata");
-            if (!tessDir.exists()) {
-                tessDir.mkdirs();
+            ClassLoader cl = getClass().getClassLoader();
+            // 遍历 parent chain
+            ClassLoader current = cl;
+            while (current != null) {
+                try {
+                    Field pathListField = current.getClass().getDeclaredField("pathList");
+                    pathListField.setAccessible(true);
+                    Object pathList = pathListField.get(current);
+                    if (pathList == null) { current = current.getParent(); continue; }
+                    Field dexElementsField = pathList.getClass().getDeclaredField("dexElements");
+                    dexElementsField.setAccessible(true);
+                    Object[] dexElements = (Object[]) dexElementsField.get(pathList);
+                    for (Object element : dexElements) {
+                        try {
+                            Field pathField = element.getClass().getDeclaredField("path");
+                            pathField.setAccessible(true);
+                            String path = (String) pathField.get(element);
+                            if (path != null && path.endsWith(".jar")) {
+                                File jar = new File(path);
+                                if (jar.exists()) {
+                                    Log.d(TAG, "Found spider jar via ClassLoader: " + path);
+                                    return jar;
+                                }
+                            }
+                        } catch (NoSuchFieldException ignored) {}
+                    }
+                } catch (NoSuchFieldException ignored) {}
+                current = current.getParent();
             }
-            targetFile = new File(tessDir, "eng.traineddata");
-            
-            // 已存在且大小正常（eng.traineddata 正常 3~4MB）就跳过
-            if (targetFile.exists() && targetFile.length() > 1024 * 1024) {
-                Log.d(TAG, "tessdata already exists: " + targetFile.getAbsolutePath());
-                return;
+        } catch (Exception e) {
+            Log.e(TAG, "findSpiderJar via reflection failed: " + e.getMessage());
+        }
+
+        // 备选：在常见路径里扫描
+        try {
+            String[] searchDirs = {
+                    mContext.getFilesDir().getAbsolutePath(),
+                    mContext.getCacheDir().getAbsolutePath(),
+                    "/data/data/" + mContext.getPackageName() + "/files",
+                    "/data/data/" + mContext.getPackageName() + "/cache",
+            };
+            for (String dir : searchDirs) {
+                File d = new File(dir);
+                if (!d.exists() || !d.isDirectory()) continue;
+                File[] files = d.listFiles();
+                if (files == null) continue;
+                for (File f : files) {
+                    if (f.isFile() && f.getName().endsWith(".jar")) {
+                        // 验证是不是我们的 jar（包含 assets/tessdata/eng.traineddata）
+                        try {
+                            ZipFile zf = new ZipFile(f);
+                            if (zf.getEntry("assets/tessdata/eng.traineddata") != null) {
+                                zf.close();
+                                Log.d(TAG, "Found spider jar via scan: " + f.getAbsolutePath());
+                                return f;
+                            }
+                            zf.close();
+                        } catch (Exception ignored) {}
+                    }
+                }
             }
-            
-            // 方式1：从 jar 包 resources 读取（标准 Maven/Gradle 打包路径）
-            InputStream is = getClass().getResourceAsStream("/tessdata/eng.traineddata");
-            
-            // 方式2：备选，TVBox 某些加载方式下用 assets
-            if (is == null) {
-                is = mContext.getAssets().open("tessdata/eng.traineddata");
-            }
-            
-            if (is == null) {
-                Log.e(TAG, "eng.traineddata not found in jar resources or assets!");
-                return;
-            }
-            
+        } catch (Exception e) {
+            Log.e(TAG, "findSpiderJar via scan failed: " + e.getMessage());
+        }
+
+        Log.e(TAG, "findSpiderJar: not found!");
+        return null;
+    }
+
+    /**
+     * 从 spider jar 里提取指定 zip entry 到目标文件
+     */
+    private boolean extractEntryFromJar(File jarFile, String entryName, File targetFile) {
+        ZipFile zf = null;
+        try {
+            zf = new ZipFile(jarFile);
+            ZipEntry entry = zf.getEntry(entryName);
+            if (entry == null) return false;
+
+            File parent = targetFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+
+            InputStream is = zf.getInputStream(entry);
             FileOutputStream fos = new FileOutputStream(targetFile);
-            byte[] buffer = new byte[8192];
+            byte[] buf = new byte[8192];
             int len;
             long total = 0;
-            while ((len = is.read(buffer)) != -1) {
-                fos.write(buffer, 0, len);
+            while ((len = is.read(buf)) != -1) {
+                fos.write(buf, 0, len);
                 total += len;
             }
             fos.close();
             is.close();
-            
-            Log.d(TAG, "tessdata extracted: " + targetFile.getAbsolutePath() + ", size=" + total);
-        } catch (Exception e) {
-            Log.e(TAG, "extractTessData failed: " + e.getMessage());
-            e.printStackTrace();
-            // 清理损坏的文件
-            if (targetFile != null && targetFile.exists()) {
+
+            if (targetFile.length() < 1024 * 1024) {
+                Log.w(TAG, "Extracted file too small (" + targetFile.length() + "B), deleting");
                 targetFile.delete();
+                return false;
             }
+
+            Log.d(TAG, "Extracted " + entryName + " -> " + targetFile.getAbsolutePath() + " (" + total + "B)");
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "extractEntryFromJar failed for " + entryName + ": " + e.getMessage());
+            if (targetFile != null && targetFile.exists()) targetFile.delete();
+            return false;
+        } finally {
+            if (zf != null) {
+                try { zf.close(); } catch (IOException ignored) {}
+            }
+        }
+    }
+
+    /**
+     * 从 custom_spider.jar 中提取 eng.traineddata 到 filesDir/tessdata/eng.traineddata
+     * 优先级：ClassLoader ZipFile > 备选 ZipFile > Context.getAssets > getResourceAsStream
+     */
+    private void extractTessData() {
+        if (tessdataExtracted) return;
+        File targetFile = null;
+        try {
+            File tessDir = new File(mContext.getFilesDir(), "tessdata");
+            if (!tessDir.exists()) tessDir.mkdirs();
+            targetFile = new File(tessDir, "eng.traineddata");
+
+            // 已存在且大小正常（eng.traineddata 约 3~4MB）就跳过
+            if (targetFile.exists() && targetFile.length() > 1024 * 1024) {
+                Log.d(TAG, "tessdata already exists: " + targetFile.getAbsolutePath() + " (" + targetFile.length() + "B)");
+                tessdataExtracted = true;
+                return;
+            }
+
+            // 方式1（最可靠）：从 custom_spider.jar 内部 ZipFile 提取
+            File jarFile = findSpiderJar();
+            if (jarFile != null) {
+                // 试 assets/tessdata/eng.traineddata
+                if (extractEntryFromJar(jarFile, "assets/tessdata/eng.traineddata", targetFile)) {
+                    tessdataExtracted = true;
+                    return;
+                }
+                // 试 tessdata/eng.traineddata（如果有被放在根目录）
+                if (extractEntryFromJar(jarFile, "tessdata/eng.traineddata", targetFile)) {
+                    tessdataExtracted = true;
+                    return;
+                }
+            }
+
+            // 方式2：Context.getAssets（极少数情况下 TVBox 把 spider assets 合并了）
+            try {
+                InputStream is = mContext.getAssets().open("tessdata/eng.traineddata");
+                FileOutputStream fos = new FileOutputStream(targetFile);
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = is.read(buf)) != -1) fos.write(buf, 0, len);
+                fos.close();
+                is.close();
+                Log.d(TAG, "tessdata extracted via Context.getAssets");
+                tessdataExtracted = true;
+                return;
+            } catch (Exception e) {
+                Log.d(TAG, "Context.getAssets tessdata not found: " + e.getMessage());
+            }
+
+            // 方式3：classpath（极少数情况下资源在 classpath）
+            try {
+                InputStream is = getClass().getClassLoader().getResourceAsStream("assets/tessdata/eng.traineddata");
+                if (is == null) is = getClass().getClassLoader().getResourceAsStream("tessdata/eng.traineddata");
+                if (is != null) {
+                    FileOutputStream fos = new FileOutputStream(targetFile);
+                    byte[] buf = new byte[8192];
+                    int len;
+                    while ((len = is.read(buf)) != -1) fos.write(buf, 0, len);
+                    fos.close();
+                    is.close();
+                    Log.d(TAG, "tessdata extracted via classpath");
+                    tessdataExtracted = true;
+                    return;
+                }
+            } catch (Exception e) {
+                Log.d(TAG, "classpath tessdata not found: " + e.getMessage());
+            }
+
+            Log.e(TAG, "eng.traineddata NOT FOUND in any location! TessBaseAPI will fail.");
+        } catch (Exception e) {
+            Log.e(TAG, "extractTessData exception: " + e.getMessage());
+            e.printStackTrace();
+            if (targetFile != null && targetFile.exists()) targetFile.delete();
+        }
+    }
+
+    /**
+     * 加载 tess-two 需要的 native so 库
+     * 优先用 System.loadLibrary（如果 TVBox 已经把 lib/ 目录正确处理）
+     * 找不到则从 custom_spider.jar 里提取 so 到 filesDir/native/ 再手动 System.load
+     */
+    private void loadNativeLibs() {
+        if (libsLoaded) return;
+        String[] neededLibs = {"tess", "lept", "pngt", "jpgt"};
+
+        // 方式1：直接 System.loadLibrary
+        // 如果 apktool 打包时 lib/arm64-v8a/*.so 被正确处理进 APK，TVBox 的 Context 会自动 load
+        try {
+            for (String lib : neededLibs) {
+                System.loadLibrary(lib);
+            }
+            Log.d(TAG, "Native libs loaded via System.loadLibrary");
+            libsLoaded = true;
+            return;
+        } catch (UnsatisfiedLinkError e) {
+            Log.d(TAG, "System.loadLibrary failed, will try extract from jar: " + e.getMessage());
+        }
+
+        // 方式2：从 jar 里提取 so 文件再手动 load
+        try {
+            File nativeDir = new File(mContext.getFilesDir(), "native_libs");
+            if (!nativeDir.exists()) nativeDir.mkdirs();
+
+            // 清理旧文件
+            File[] oldFiles = nativeDir.listFiles();
+            if (oldFiles != null) for (File f : oldFiles) f.delete();
+
+            File jarFile = findSpiderJar();
+            if (jarFile == null) {
+                Log.e(TAG, "Cannot find spider jar to extract native libs!");
+                return;
+            }
+
+            // 遍历 jar 里所有 .so 文件
+            ZipFile zf = new ZipFile(jarFile);
+            java.util.Enumeration<? extends ZipEntry> entries = zf.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                // 匹配 lib/arm64-v8a/*.so 或 lib/*.so
+                if (name.contains(".so")) {
+                    String soName = name.substring(name.lastIndexOf('/') + 1);
+                    File target = new File(nativeDir, soName);
+                    if (extractEntryFromJar(jarFile, name, target)) {
+                        Log.d(TAG, "Extracted so: " + soName);
+                    }
+                }
+            }
+            zf.close();
+
+            // 先 load 依赖顺序：jpgt, pngt, lept, tess
+            String[] loadOrder = {"jpgt", "pngt", "lept", "tess"};
+            for (String lib : loadOrder) {
+                File soFile = new File(nativeDir, "lib" + lib + ".so");
+                if (soFile.exists()) {
+                    System.load(soFile.getAbsolutePath());
+                    Log.d(TAG, "Loaded: " + soFile.getName());
+                }
+            }
+            libsLoaded = true;
+            Log.d(TAG, "Native libs loaded successfully from jar!");
+        } catch (Exception e) {
+            Log.e(TAG, "loadNativeLibs failed completely: " + e.getMessage());
+            e.printStackTrace();
         }
     }
 
@@ -250,13 +471,20 @@ public class FengYe extends Spider {
             return html;
         }
 
+        Log.w(TAG, "Captcha detected for " + inputUrl + ", starting OCR resolve...");
+
         for (int i = 0; i < 5; i++) {
             try {
                 String captchaUrl = siteUrl + "/captcha.php?type=code&r=" + System.currentTimeMillis();
                 byte[] img = fetchBytes(captchaUrl, siteUrl + inputUrl);
-                if (img == null || img.length == 0) continue;
+                if (img == null || img.length == 0) {
+                    Log.w(TAG, "captcha img fetch failed, retry " + i);
+                    continue;
+                }
+                Log.d(TAG, "captcha img fetched, size=" + img.length);
 
                 String code = ocr(img);
+                Log.d(TAG, "ocr result attempt " + i + " => '" + code + "'");
                 if (code.length() != 4) continue;
 
                 FormBody body = new FormBody.Builder().add("check", code).build();
@@ -269,18 +497,22 @@ public class FengYe extends Spider {
                 Response resp = OkHttp.newCall(post);
                 extractCookies(resp);
                 String result = resp.body() != null ? resp.body().string() : "";
-                
+                Log.d(TAG, "verify response attempt " + i + ": " + result);
+
                 JSONObject json = new JSONObject(result);
                 if (json.optInt("code") == 1) {
+                    Log.d(TAG, "Captcha resolved! code=OK, cookie updated");
                     sessionCookie = mergeCookie(sessionCookie, "site_entry", "1");
                     Thread.sleep(600);
                     return fetch(inputUrl);
                 }
                 Thread.sleep(300);
             } catch (Exception e) {
+                Log.e(TAG, "resolveCaptcha exception attempt " + i + ": " + e.getMessage());
                 e.printStackTrace();
             }
         }
+        Log.e(TAG, "Captcha FAILED after 5 attempts!");
         return "";
     }
 
@@ -289,8 +521,18 @@ public class FengYe extends Spider {
      */
     private String ocr(byte[] imgBytes) {
         try {
+            // 诊断日志：确认 tessdata 和 libs 状态
+            File tessFile = new File(mContext.getFilesDir(), "tessdata/eng.traineddata");
+            Log.d(TAG, "ocr start: tessdata exists=" + tessFile.exists()
+                    + " size=" + (tessFile.exists() ? tessFile.length() : 0)
+                    + " libsLoaded=" + libsLoaded
+                    + " tessdataExtracted=" + tessdataExtracted);
+
             Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
-            if (bmp == null) return "";
+            if (bmp == null) {
+                Log.e(TAG, "ocr: decodeByteArray failed, bytes=" + imgBytes.length);
+                return "";
+            }
 
             int w = bmp.getWidth(), h = bmp.getHeight();
             int[] pixels = new int[w * h];
@@ -298,56 +540,76 @@ public class FengYe extends Spider {
 
             int[] thresholds = new int[]{180, 150, 200};
             String best = "";
-            
+
             for (int threshold : thresholds) {
                 String textA = ocrWithThreshold(bmp, pixels, w, h, threshold, false);
+                Log.d(TAG, "ocr threshold=" + threshold + " invert=false => '" + textA + "'");
                 if (textA.length() == 4) return textA;
-                
+
                 String textB = ocrWithThreshold(bmp, pixels, w, h, threshold, true);
+                Log.d(TAG, "ocr threshold=" + threshold + " invert=true  => '" + textB + "'");
                 if (textB.length() == 4) return textB;
-                
+
                 if (textA.length() > best.length()) best = textA;
                 if (textB.length() > best.length()) best = textB;
             }
+            Log.d(TAG, "ocr best=' " + best + "'");
             return best;
         } catch (Exception e) {
+            Log.e(TAG, "ocr failed: " + e.getMessage());
+            e.printStackTrace();
             return "";
         }
     }
 
     private String ocrWithThreshold(Bitmap bmp, int[] pixels, int w, int h, int threshold, boolean invert) {
         Bitmap scaled = Bitmap.createBitmap(w * 3, h * 3, Bitmap.Config.ARGB_8888);
-        
+
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int p = pixels[y * w + x];
-                int gray = ((p >> 16) & 0xff) * 299 / 1000 
-                         + ((p >> 8) & 0xff) * 587 / 1000 
+                int gray = ((p >> 16) & 0xff) * 299 / 1000
+                         + ((p >> 8) & 0xff) * 587 / 1000
                          + (p & 0xff) * 114 / 1000;
-                
+
                 int color;
                 if (invert) {
                     color = gray < threshold ? Color.WHITE : Color.BLACK;
                 } else {
                     color = gray < threshold ? Color.BLACK : Color.WHITE;
                 }
-                
+
                 for (int dy = 0; dy < 3; dy++)
                     for (int dx = 0; dx < 3; dx++)
                         scaled.setPixel(x * 3 + dx, y * 3 + dy, color);
             }
         }
 
-        TessBaseAPI tess = new TessBaseAPI();
-        tess.init(mContext.getFilesDir().getAbsolutePath(), "eng");
-        tess.setVariable("tessedit_char_whitelist", "0123456789");
-        tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_WORD);
-        tess.setImage(scaled);
-        String text = tess.getUTF8Text();
-        tess.end();
-        scaled.recycle();
-        
-        return text != null ? text.replaceAll("[^0-9]", "").trim() : "";
+        TessBaseAPI tess = null;
+        try {
+            tess = new TessBaseAPI();
+            boolean initOk = tess.init(mContext.getFilesDir().getAbsolutePath(), "eng");
+            if (!initOk) {
+                Log.e(TAG, "TessBaseAPI.init returned false! tessdata may be corrupted or missing.");
+                return "";
+            }
+            tess.setVariable("tessedit_char_whitelist", "0123456789");
+            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_WORD);
+            tess.setImage(scaled);
+            String text = tess.getUTF8Text();
+            return text != null ? text.replaceAll("[^0-9]", "").trim() : "";
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "UnsatisfiedLinkError in TessBaseAPI! Native libs not loaded: " + e.getMessage());
+            return "";
+        } catch (Exception e) {
+            Log.e(TAG, "TessBaseAPI exception: " + e.getMessage());
+            return "";
+        } finally {
+            if (tess != null) {
+                try { tess.end(); } catch (Exception ignored) {}
+            }
+            scaled.recycle();
+        }
     }
 
     // ========== 解析列表 ==========
