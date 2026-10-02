@@ -748,7 +748,7 @@ public class Jpys extends Spider {
      * @param names 选项显示名
      * @param vals  选项值（如果为null则用names作为值）
      */
-    private JSONObject tv(String name, String key, String[] names, String[] vals) {
+    private JSONObject tv(String name, String key, String[] names, String[] vals) throws Exception {
         JSONObject f = new JSONObject();
         f.put("key", key);
         f.put("name", name);
