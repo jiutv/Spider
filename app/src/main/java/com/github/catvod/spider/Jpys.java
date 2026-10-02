@@ -78,8 +78,10 @@ public class Jpys extends Spider {
             StringBuilder urlBuilder = new StringBuilder(SITE_URL);
             urlBuilder.append("/vod/show/id/").append(tid);
 
-            // 添加筛选条件
+            // 添加筛选条件（type/数字 -> 频道类型, class/中文 -> 剧情）
             if (extend != null) {
+                if (extend.containsKey("type") && !extend.get("type").isEmpty())
+                    urlBuilder.append("/type/").append(extend.get("type"));
                 if (extend.containsKey("class") && !extend.get("class").isEmpty())
                     urlBuilder.append("/class/").append(URLEncoder.encode(extend.get("class"), "UTF-8"));
                 if (extend.containsKey("area") && !extend.get("area").isEmpty())
@@ -657,113 +659,107 @@ public class Jpys extends Spider {
     }
 
     /**
-     * 构建筛选条件
-     * 每个分类有独立的筛选条件（与网站一致）
+     * 构建筛选条件（与网站完全一致）
+     * 网站URL路径参数说明：
+     *   type/数字   -> typeList（频道类型，如国产剧、欧美剧）
+     *   class/中文  -> plotList（剧情，如古装、战争）
+     *   area/中文   -> districtList（地区）
+     *   lang/中文   -> languageList（语言）
+     *   year/中文   -> yearList（年份）
      */
     private JSONArray buildFilters(String typeId) {
         JSONArray filters = new JSONArray();
         try {
-            // ========== 各分类独立筛选定义（与网站HTML一致）==========
-            // 分类1: 电影
-            String[] class1 = {"喜剧", "动作", "爱情", "科幻", "悬疑", "奇幻", "恐怖", "剧情", "犯罪", "动画", "惊悚", "战争", "冒险", "灾难", "伦理", "其他"};
-            String[] area1 = {"中国大陆", "中国香港", "中国台湾", "美国", "日本", "韩国", "印度", "泰国", "英国", "法国", "其他"};
-            String[] year1 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010", "2009~2000"};
-            String[] lang1 = {"国语", "英语", "粤语", "韩语", "日语", "其他"};
+            // ========== 分类2: 电视剧 ==========
+            // typeList (频道类型, type/数字): 国产剧(14)、欧美剧(15)、港台剧(16)、日韩剧(62)、其他剧(68)
+            // plotList (剧情, class/中文): 古装/战争/喜剧/家庭/犯罪/动作/奇幻/剧情/历史/短片/其他
+            JSONObject[][] tv2 = {
+                {tv("频道", "type", new String[]{"国产剧","欧美剧","港台剧","日韩剧","其他剧"}, new String[]{"14","15","16","62","68"})},
+                {tv("类型", "class", new String[]{"古装","战争","喜剧","家庭","犯罪","动作","奇幻","剧情","历史","短片","其他"}, null)},
+                {tv("地区", "area", new String[]{"中国大陆","中国香港","中国台湾","日本","韩国","美国","泰国","其他"}, null)},
+                {tv("年份", "year", new String[]{"2026","2025","2024","2023","2022","2021","2020","2019","2018","2017","2016","2015","2014","2013","2012","2011","2010"}, null)},
+                {tv("语言", "lang", new String[]{"国语","英语","粤语","韩语","日语","泰语","其他"}, null)},
+            };
 
-            // 分类2: 电视剧
-            String[] class2 = {"古装", "战争", "喜剧", "家庭", "犯罪", "动作", "奇幻", "剧情", "历史", "短片", "其他"};
-            String[] area2 = {"中国大陆", "中国香港", "中国台湾", "日本", "韩国", "美国", "泰国", "其他"};
-            String[] year2 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010"};
-            String[] lang2 = {"国语", "英语", "粤语", "韩语", "日语", "泰语", "其他"};
+            // ========== 分类3: 综艺 ==========
+            // typeList: 国产综艺(69)、港台综艺(70)、日韩综艺(72)、欧美综艺(73)
+            // plotList: 真人秀/音乐/脱口秀
+            JSONObject[][] tv3 = {
+                {tv("频道", "type", new String[]{"国产综艺","港台综艺","日韩综艺","欧美综艺"}, new String[]{"69","70","72","73"})},
+                {tv("类型", "class", new String[]{"真人秀","音乐","脱口秀"}, null)},
+                {tv("地区", "area", new String[]{"中国大陆","中国香港","中国台湾","日本","韩国","美国","其他"}, null)},
+                {tv("年份", "year", new String[]{"2026","2025","2024","2023","2022","2021","2020"}, null)},
+                {tv("语言", "lang", new String[]{"国语","英语","粤语","韩语","日语","其他"}, null)},
+            };
 
-            // 分类3: 综艺
-            String[] class3 = {"真人秀", "音乐", "脱口秀", "其他"};
-            String[] area3 = {"中国大陆", "中国香港", "中国台湾", "日本", "韩国", "美国", "其他"};
-            String[] year3 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020"};
-            String[] lang3 = {"国语", "英语", "粤语", "韩语", "日语", "其他"};
+            // ========== 分类4: 动漫 ==========
+            // typeList: 国产动漫(75)、日韩动漫(76)、欧美动漫(77)
+            // plotList: 喜剧/科幻/热血/冒险/动作/运动/战争/动画（注意：截图无"其他"）
+            JSONObject[][] tv4 = {
+                {tv("频道", "type", new String[]{"国产动漫","日韩动漫","欧美动漫"}, new String[]{"75","76","77"})},
+                {tv("类型", "class", new String[]{"喜剧","科幻","热血","冒险","动作","运动","战争","动画"}, null)},
+                {tv("地区", "area", new String[]{"中国大陆","日本","美国","其他"}, null)},
+                {tv("年份", "year", new String[]{"2026","2025","2024","2023","2022","2021","2020","2019","2018","2017","2016","2015","2014","2013","2012","2011","2010"}, null)},
+                {tv("语言", "lang", new String[]{"国语","英语","日语","其他"}, null)},
+            };
 
-            // 分类4: 动漫
-            String[] class4 = {"喜剧", "科幻", "热血", "冒险", "动作", "运动", "战争", "动画", "其他"};
-            String[] area4 = {"中国大陆", "日本", "美国", "其他"};
-            String[] year4 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010"};
-            String[] lang4 = {"国语", "英语", "日语", "其他"};
+            // ========== 分类88: 短剧 ==========
+            // typeList: 喜剧(100)、奇幻(99)、惊悚(98)、悬疑(97)、古装(96)、剧情(94)、爱情(95)
+            // plotList: 逆袭/甜宠/虐恋/穿越/重生/剧情/科幻/武侠/爱情/动作/战争/冒险/其他
+            // 无地区、无语言
+            JSONObject[][] tv88 = {
+                {tv("频道", "type", new String[]{"喜剧","奇幻","惊悚","悬疑","古装","剧情","爱情"}, new String[]{"100","99","98","97","96","94","95"})},
+                {tv("类型", "class", new String[]{"逆袭","甜宠","虐恋","穿越","重生","剧情","科幻","武侠","爱情","动作","战争","冒险","其他"}, null)},
+                {tv("年份", "year", new String[]{"2026","2025","2024","2023","2022","2021","2020","更早"}, null)},
+            };
 
-            // 分类88: 短剧
-            String[] class88 = {"逆袭", "甜宠", "虐恋", "穿越", "重生", "剧情", "科幻", "武侠", "爱情", "动作", "战争", "冒险", "其他"};
-            String[] year88 = {"2026", "2025", "2024", "2023", "2022", "2021", "2020", "更早"};
+            // ========== 分类1: 电影 ==========
+            // 无 typeList URL（网页只有 class）
+            JSONObject[][] tv1 = {
+                {tv("类型", "class", new String[]{"喜剧","动作","爱情","科幻","悬疑","奇幻","恐怖","剧情","犯罪","动画","惊悚","战争","冒险","灾难","伦理","其他"}, null)},
+                {tv("地区", "area", new String[]{"中国大陆","中国香港","中国台湾","美国","日本","韩国","印度","泰国","英国","法国","其他"}, null)},
+                {tv("年份", "year", new String[]{"2026","2025","2024","2023","2022","2021","2020","2019","2018","2017","2016","2015","2014","2013","2012","2011","2010","2009~2000"}, null)},
+                {tv("语言", "lang", new String[]{"国语","英语","粤语","韩语","日语","其他"}, null)},
+            };
 
-            // ========== 根据分类ID构建筛选 ==========
-            String[] classArr, areaArr, yearArr, langArr;
-            boolean hasArea, hasLang;
+            JSONObject[][] def = tv1;
 
             switch (typeId) {
-                case "1":
-                    classArr = class1; areaArr = area1; yearArr = year1; langArr = lang1;
-                    hasArea = true; hasLang = true; break;
-                case "2":
-                    classArr = class2; areaArr = area2; yearArr = year2; langArr = lang2;
-                    hasArea = true; hasLang = true; break;
-                case "3":
-                    classArr = class3; areaArr = area3; yearArr = year3; langArr = lang3;
-                    hasArea = true; hasLang = true; break;
-                case "4":
-                    classArr = class4; areaArr = area4; yearArr = year4; langArr = lang4;
-                    hasArea = true; hasLang = true; break;
-                case "88":
-                    classArr = class88; areaArr = null; yearArr = year88; langArr = null;
-                    hasArea = false; hasLang = false; break;
-                default:
-                    classArr = class1; areaArr = area1; yearArr = year1; langArr = lang1;
-                    hasArea = true; hasLang = true; break;
+                case "1": def = tv1; break;
+                case "2": def = tv2; break;
+                case "3": def = tv3; break;
+                case "4": def = tv4; break;
+                case "88": def = tv88; break;
             }
 
-            // 类型筛选 (class -> 网站的 plotList)
-            JSONObject classFilter = new JSONObject();
-            classFilter.put("key", "class");
-            classFilter.put("name", "类型");
-            JSONArray classValues = new JSONArray();
-            classValues.put(new JSONObject().put("n", "全部").put("v", ""));
-            for (String c : classArr) classValues.put(new JSONObject().put("n", c).put("v", c));
-            classFilter.put("value", classValues);
-            filters.put(classFilter);
-
-            // 地区筛选
-            if (hasArea) {
-                JSONObject areaFilter = new JSONObject();
-                areaFilter.put("key", "area");
-                areaFilter.put("name", "地区");
-                JSONArray areaValues = new JSONArray();
-                areaValues.put(new JSONObject().put("n", "全部").put("v", ""));
-                for (String a : areaArr) areaValues.put(new JSONObject().put("n", a).put("v", a));
-                areaFilter.put("value", areaValues);
-                filters.put(areaFilter);
-            }
-
-            // 年份筛选
-            JSONObject yearFilter = new JSONObject();
-            yearFilter.put("key", "year");
-            yearFilter.put("name", "年份");
-            JSONArray yearValues = new JSONArray();
-            yearValues.put(new JSONObject().put("n", "全部").put("v", ""));
-            for (String y : yearArr) yearValues.put(new JSONObject().put("n", y).put("v", y));
-            yearFilter.put("value", yearValues);
-            filters.put(yearFilter);
-
-            // 语言筛选
-            if (hasLang) {
-                JSONObject langFilter = new JSONObject();
-                langFilter.put("key", "lang");
-                langFilter.put("name", "语言");
-                JSONArray langValues = new JSONArray();
-                langValues.put(new JSONObject().put("n", "全部").put("v", ""));
-                for (String l : langArr) langValues.put(new JSONObject().put("n", l).put("v", l));
-                langFilter.put("value", langValues);
-                filters.put(langFilter);
+            for (JSONObject[] arr : def) {
+                filters.put(arr[0]);
             }
         } catch (Exception e) {
             SpiderDebug.log(e);
         }
         return filters;
+    }
+
+    /**
+     * 辅助方法：构建单个筛选条件
+     * @param name  显示名
+     * @param key   URL参数名
+     * @param names 选项显示名
+     * @param vals  选项值（如果为null则用names作为值）
+     */
+    private JSONObject tv(String name, String key, String[] names, String[] vals) {
+        JSONObject f = new JSONObject();
+        f.put("key", key);
+        f.put("name", name);
+        JSONArray values = new JSONArray();
+        values.put(new JSONObject().put("n", "全部").put("v", ""));
+        for (int i = 0; i < names.length; i++) {
+            String v = (vals != null && i < vals.length) ? vals[i] : names[i];
+            values.put(new JSONObject().put("n", names[i]).put("v", v));
+        }
+        f.put("value", values);
+        return f;
     }
 
     // ==================== 基础工具方法 ====================
