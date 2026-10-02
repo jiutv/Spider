@@ -148,17 +148,48 @@ dependencies {
             }
 
             // ===== 修复：复制 lib 下的 so 文件 =====
+            // 优先从 merged_native_libs 取（如果 build 跑过）
             def libDir = file("$workDir/app/build/intermediates/merged_native_libs/release/out/lib")
-            if (libDir.exists()) {
-                def targetLibDir = file("$spiderJarDir/lib")
-                if (targetLibDir.exists()) {
-                    delete(targetLibDir)
-                }
+            def targetLibDir = file("$spiderJarDir/lib")
+            boolean soCopied = false
+            if (libDir.exists() && libDir.list()?.length > 0) {
+                if (targetLibDir.exists()) delete(targetLibDir)
                 copy {
                     from libDir
                     into targetLibDir
                 }
-                println "✅ Copied native libs"
+                soCopied = true
+                println "✅ Copied native libs from merged_native_libs"
+            }
+
+            // 备选：直接从 tess-two aar 里解压 so 文件
+            if (!soCopied) {
+                def tessTwoAar = file("$projectDir/libs/tess-two-9.1.0.aar")
+                if (tessTwoAar.exists()) {
+                    if (targetLibDir.exists()) delete(targetLibDir)
+                    targetLibDir.mkdirs()
+                    // aar 里的结构是 jni/arm64-v8a/libtess.so, jni/x86/libtess.so 等
+                    // 我们只要 arm64-v8a 就行（minSdk 设置的只有 arm64-v8a）
+                    def tempAar = file("$workDir/jar/temp_tess.aar")
+                    copy { from tessTwoAar into tempAar.parent }
+                    // 直接解压 aar 的 jni/arm64-v8a/*.so 到 targetLibDir/arm64-v8a/
+                    exec {
+                        commandLine "unzip", "-o", tessTwoAar.absolutePath,
+                                "jni/arm64-v8a/*.so",
+                                "-d", targetLibDir.absolutePath
+                    }
+                    // 把 targetLibDir/jni/arm64-v8a/ 里的文件挪到 targetLibDir/arm64-v8a/
+                    def srcArchDir = file("$targetLibDir/jni/arm64-v8a")
+                    def dstArchDir = file("$targetLibDir/arm64-v8a")
+                    if (srcArchDir.exists()) {
+                        dstArchDir.mkdirs()
+                        copy { from srcArchDir into dstArchDir }
+                        delete(file("$targetLibDir/jni"))
+                    }
+                    println "✅ Copied native libs from tess-two aar -> lib/arm64-v8a/"
+                } else {
+                    println "⚠️ tess-two aar not found, skip native libs"
+                }
             }
 
             // ===== 修复：复制 assets/tessdata =====
