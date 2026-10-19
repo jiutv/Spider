@@ -38,25 +38,31 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * 懂片帝 (dongpian.ai) 专用爬虫 v2
+ * 懂片帝 (dongpian.ai) 专用爬虫 v5
  *
- * 播放链路（关键）：
- *   dongpian detail API 给的 episodes[].urls.yjm3u8 是 zy.baipiaozhe.com 内部代理，
- *   对外返回 301 循环重定向。正确方式是：
- *   每集的 YJ token → player.baipiaozhe.com/v1/playback/resolve/<token> → 真实 CDN m3u8
+ * 播放链路（两条）：
+ *   ① 普通资源站线路（免费直链）：
+ *      GET /v1/playback/resolve/{ep_token} → line_options
+ *      挑 resolve_required=false + url_kind=m3u8 → URL 直接是真实 CDN m3u8
  *
- *   优化：resolve 第一集 token 就能拿到全集 tokens 列表，后续集用并发 resolve 加速。
- *   每集 resolve 返回 30 条不同 provider 的线路，取 top-N 组成多播放源（$$$ 分隔）。
+ *   ② 官方线路（字节/西瓜等源）：
+ *      GET /v1/playback/resolve/{ep_token} → line_options
+ *      挑 resolve_required=true + url_kind=resolve_ticket → url 是 "resolve://ticket"
+ *      POST /v1/playback/resolve-line?view=compact  body={"ticket": "<resolve:// 后面的 ticket"}
+ *      → 返回 line.url 是真实 mp4 直链（ByteImg CDN）
  *
- * 搜索：dongpian 无原生搜索 API（/v1/catalog/search 返回 500，后端未实现），
- *   退化为多 kind × 多页 browse catalog 本地过滤，匹配 title / normalized_title。
+ * 搜索：原生搜索接口 /v1/browse/catalog?q=<keyword>&limit=50&page=N
+ * 注意：search= 参数在当前后端已失效，只有 q= 生效。
+ *
+ * v5 改动：
+ *   - 显示全部线路（不再 TOP 限制）
+ *   - 搜索改用原生 q= 搜索，一页拿到全部匹配
  */
 public class Dongpian extends Spider {
 
     private static final String SITE = "https://dongpian.ai";
-    private static final String PLAYBACK_RESOLVE = "https://player.baipiaozhe.com/v1/playback/resolve/";
 
-    // 前端逆向的签名密钥
+    // 前端逆向的 HMAC-SHA256 签名密钥
     private static final String SIGN_SECRET = "8b9a908a05eac640e1ee06f52acaa741bfe4ba9e004eeffdbeb635e532e06666";
 
     private static final Map<String, String> CLIENT_HEADERS = new HashMap<>();
@@ -70,33 +76,25 @@ public class Dongpian extends Spider {
     private static final List<String> KIND_IDS   = Arrays.asList("series", "movie", "anime", "variety", "short_drama");
     private static final List<String> KIND_NAMES = Arrays.asList("电视剧", "电影", "动漫", "综艺", "短剧");
 
-    /** 每集选 top-N 不同 provider 作为多播放源 */
-    private static final int TOP_PROVIDERS = 5;
-    /** 并发 resolve 线程数 */
-    private static final int RESOLVE_THREADS = 8;
-    /** 并发 resolve 超时（秒） */
-    private static final int RESOLVE_TIMEOUT_SEC = 15;
-    /** 搜索遍历的分类页数上限（dongpian 无原生搜索 API，靠 browse catalog 本地过滤） */
-    private static final int SEARCH_MAX_PAGES = 10;
-    /** 单次 browse catalog 返回条数 */
+    /** 每集展示的最大线路数（足够大，覆盖所有 kind 的全部线路） */
+    private static final int MAX_PROVIDERS = 64;
+    /** 官方线路上限 */
+    private static final int MAX_OFFICIAL = 6;
+
+    /** 并发请求线程数 */
+    private static final int RESOLVE_THREADS = 12;
+    /** 单请求超时（秒） */
+    private static final int REQUEST_TIMEOUT_SEC = 10;
+    /** 全集并发请求总超时（秒） */
+    private static final int RESOLVE_TOTAL_TIMEOUT_SEC = 120;
+    /** 搜索每页数量（后端上限 50） */
     private static final int SEARCH_PAGE_LIMIT = 50;
-    /** 精确匹配达到这个数量后提前停止（性能优化） */
-    private static final int SEARCH_EARLY_EXACT_STOP = 20;
-    /** 前 N 页优先精确匹配（热门内容基本在前几页，快速返回） */
-    private static final int SEARCH_EXACT_FIRST_PAGES = 3;
 
     /** 带连接池的签名请求客户端 */
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
-            .connectionPool(new ConnectionPool(5, 5, TimeUnit.MINUTES))
-            .build();
-
-    /** 无签名的外部请求客户端（baipiaozhe / CDN） */
-    private final OkHttpClient plainClient = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .connectionPool(new ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .connectionPool(new ConnectionPool(10, 5, TimeUnit.MINUTES))
             .build();
 
     private final SecureRandom random = new SecureRandom();
@@ -171,7 +169,7 @@ public class Dongpian extends Spider {
 
         String cardId = ids.get(0);
         try {
-            // 1) 拉 dongpian detail API（基础信息 + 第一集 token）
+            // 1) 拉 dongpian detail API
             JSONObject d = new JSONObject(get(SITE + "/v1/catalog/" + cardId));
 
             Vod vod = new Vod();
@@ -180,138 +178,240 @@ public class Dongpian extends Spider {
             vod.setVodPic(d.optString("poster_url"));
             vod.setVodContent(d.optString("description"));
             vod.setTypeName(d.optString("content_kind", ""));
-            vod.setVodYear(String.valueOf(d.optInt("year")));
+            vod.setVodYear(d.optInt("year") > 0 ? String.valueOf(d.optInt("year")) : "");
             vod.setVodArea(d.optString("area"));
             vod.setVodRemarks(d.optString("remarks"));
             vod.setVodActor(joinJsonArray(d.optJSONArray("actors"), " / "));
             vod.setVodDirector(joinJsonArray(d.optJSONArray("directors"), " / "));
 
-            // 2) 拿第一集 token（从 dongpian detail 里取）
+            // 2) 拿第一集 token
             JSONArray dpEps = d.optJSONArray("episodes");
-            if (dpEps == null || dpEps.length() == 0) {
-                return Result.string(vod);
-            }
+            if (dpEps == null || dpEps.length() == 0) return Result.string(vod);
             String firstToken = dpEps.getJSONObject(0).optString("token");
-            if (TextUtils.isEmpty(firstToken)) {
-                return Result.string(vod);
+            if (TextUtils.isEmpty(firstToken)) return Result.string(vod);
+
+            // 3) 并行 bootstrap：resolve 第一集 + 拉全集 tokens
+            String firstResolveRaw = null;
+            String epListRaw = null;
+            ExecutorService bootstrapPool = Executors.newFixedThreadPool(2);
+            try {
+                Future<String> fResolve = bootstrapPool.submit(new Callable<String>() {
+                    @Override
+                    public String call() {
+                        try { return get(SITE + "/v1/playback/resolve/" + firstToken); }
+                        catch (Exception e) { return null; }
+                    }
+                });
+                Future<String> fEpList = bootstrapPool.submit(new Callable<String>() {
+                    @Override
+                    public String call() {
+                        try { return get(SITE + "/v1/playback/episodes/" + firstToken); }
+                        catch (Exception e) { return null; }
+                    }
+                });
+                firstResolveRaw = fResolve.get(REQUEST_TIMEOUT_SEC, TimeUnit.SECONDS);
+                epListRaw = fEpList.get(REQUEST_TIMEOUT_SEC, TimeUnit.SECONDS);
+            } finally {
+                bootstrapPool.shutdown();
             }
 
-            // 3) resolve 第一集 → 拿到全集 tokens + 多 provider 线路
-            String firstResolveRaw = getPlain(PLAYBACK_RESOLVE + firstToken);
+            if (TextUtils.isEmpty(firstResolveRaw)) return Result.string(vod);
             JSONObject firstResolve = new JSONObject(firstResolveRaw);
 
-            // 从 line_options 选 top-N 不同 provider（跳过 resolve:// 付费线路）
-            JSONArray lineOpts = firstResolve.optJSONArray("line_options");
-            ArrayList<Provider> topProviders = pickTopProviders(lineOpts, TOP_PROVIDERS);
-            if (topProviders.isEmpty()) {
-                // 兜底：只用第一集的默认线路
-                String fallbackUrl = firstResolve.optString("url");
-                if (!TextUtils.isEmpty(fallbackUrl)) {
-                    ArrayList<String> fromList = new ArrayList<>();
-                    ArrayList<String> urlGroupList = new ArrayList<>();
-                    fromList.add("M3U8");
-                    ArrayList<String> items = new ArrayList<>();
-                    // 只有第一集有 url，其余集兜底
-                    JSONArray allEps = firstResolve.optJSONArray("episodes");
-                    if (allEps != null) {
-                        for (int i = 0; i < allEps.length(); i++) {
-                            JSONObject ep = allEps.getJSONObject(i);
-                            String name = ep.optString("display_name");
-                            if (TextUtils.isEmpty(name)) name = "第" + (i + 1) + "集";
-                            items.add(name + "$" + (i == 0 ? fallbackUrl : ""));
-                        }
-                    }
-                    urlGroupList.add(join("#", items));
-                    vod.setVodPlayFrom("M3U8");
-                    vod.setVodPlayUrl(join("$$$", urlGroupList));
-                }
-                return Result.string(vod);
-            }
+            // 4) 选出所有线路（官方 + 普通，按 provider 去重）
+            JSONArray firstLineOpts = firstResolve.optJSONArray("line_options");
+            ArrayList<Provider> allProviders = pickAllProviders(firstLineOpts);
+            if (allProviders.isEmpty()) return Result.string(vod);
+            boolean hasOfficial = false;
+            for (Provider p : allProviders) if (p.needsResolveLine) { hasOfficial = true; break; }
 
-            // 4) 收集全集 tokens（从第一集 resolve 返回的 episodes 数组）
-            JSONArray resolveEps = firstResolve.optJSONArray("episodes");
+            // 5) 收集全集 tokens + titles
             ArrayList<String> allTokens = new ArrayList<>();
             ArrayList<String> allTitles = new ArrayList<>();
-            // 第一集已经 resolve 过了
+
             allTokens.add(firstToken);
-            allTitles.add(firstResolve.optJSONObject("current_episode").optString("display_name", "第1集"));
-            if (resolveEps != null) {
-                for (int i = 1; i < resolveEps.length(); i++) {
-                    JSONObject ep = resolveEps.getJSONObject(i);
+            JSONObject curEp = firstResolve.optJSONObject("current_episode");
+            String firstName = curEp == null ? null : curEp.optString("display_name");
+            if (TextUtils.isEmpty(firstName)) firstName = curEp == null ? null : curEp.optString("title");
+            if (TextUtils.isEmpty(firstName)) firstName = "第1集";
+            allTitles.add(firstName);
+
+            if (!TextUtils.isEmpty(epListRaw)) {
+                JSONObject epList = new JSONObject(epListRaw);
+                JSONArray eps = epList.optJSONArray("episodes");
+                if (eps != null && eps.length() > 1) {
+                    for (int i = 1; i < eps.length(); i++) {
+                        JSONObject ep = eps.getJSONObject(i);
+                        allTokens.add(ep.optString("token"));
+                        String name = ep.optString("display_name");
+                        if (TextUtils.isEmpty(name)) name = ep.optString("title");
+                        if (TextUtils.isEmpty(name)) name = "第" + (i + 1) + "集";
+                        allTitles.add(name);
+                    }
+                }
+            }
+            if (allTokens.size() < dpEps.length()) {
+                for (int i = allTokens.size(); i < dpEps.length(); i++) {
+                    JSONObject ep = dpEps.getJSONObject(i);
                     allTokens.add(ep.optString("token"));
-                    String name = ep.optString("display_name");
+                    String name = ep.optString("title");
                     if (TextUtils.isEmpty(name)) name = "第" + (i + 1) + "集";
                     allTitles.add(name);
                 }
             }
 
-            // 5) 并发 resolve 剩余集
+            // 6) 初始化 providerUrls 并填第一集 direct 线路
             int totalEps = allTokens.size();
-            // providerUrls[providerId] = [ep1_url, ep2_url, ...]
             Map<String, ArrayList<String>> providerUrls = new LinkedHashMap<>();
-            for (Provider p : topProviders) {
+            for (Provider p : allProviders) {
                 ArrayList<String> urls = new ArrayList<>(totalEps);
-                for (int i = 0; i < totalEps; i++) urls.add("");  // 预填充空
+                for (int i = 0; i < totalEps; i++) urls.add("");
                 providerUrls.put(p.id, urls);
             }
+            fillDirectUrls(providerUrls, allProviders, firstLineOpts, 0);
 
-            // 先填第一集的 url
-            fillEpisodeUrls(providerUrls, topProviders, lineOpts, 0);
+            // 7) 并发全集 resolve
+            if (totalEps > 1 || hasOfficial) {
+                ExecutorService resolvePool = Executors.newFixedThreadPool(RESOLVE_THREADS);
 
-            // 并发 resolve 剩下集
-            if (totalEps > 1) {
-                ExecutorService executor = Executors.newFixedThreadPool(RESOLVE_THREADS);
-                ArrayList<Future<String>> futures = new ArrayList<>();
+                // 7a) GET /v1/playback/resolve/{ep_token} 全集
+                ArrayList<Future<String[]>> futures = new ArrayList<>();
                 for (int i = 1; i < totalEps; i++) {
                     final String token = allTokens.get(i);
                     final int epIdx = i;
-                    futures.add(executor.submit(new Callable<String>() {
+                    futures.add(resolvePool.submit(new Callable<String[]>() {
                         @Override
-                        public String call() {
+                        public String[] call() {
                             try {
-                                return getPlain(PLAYBACK_RESOLVE + token);
+                                return new String[]{String.valueOf(epIdx), get(SITE + "/v1/playback/resolve/" + token)};
                             } catch (Exception e) {
-                                return null;
+                                return new String[]{String.valueOf(epIdx), null};
                             }
                         }
                     }));
                 }
 
-                for (int i = 0; i < futures.size(); i++) {
+                ArrayList<String[]> allResolveResults = new ArrayList<>();
+                allResolveResults.add(new String[]{"0", firstResolveRaw});
+
+                long deadline = System.currentTimeMillis() + RESOLVE_TOTAL_TIMEOUT_SEC * 1000L;
+                for (Future<String[]> fut : futures) {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0) break;
                     try {
-                        String raw = futures.get(i).get(RESOLVE_TIMEOUT_SEC, TimeUnit.SECONDS);
-                        if (raw != null) {
-                            JSONObject r = new JSONObject(raw);
-                            JSONArray lo = r.optJSONArray("line_options");
-                            fillEpisodeUrls(providerUrls, topProviders, lo, i + 1);
+                        String[] pair = fut.get(Math.max(remaining, 1000), TimeUnit.MILLISECONDS);
+                        allResolveResults.add(pair);
+                        int epIdx = Integer.parseInt(pair[0]);
+                        if (pair[1] != null) {
+                            JSONObject r = new JSONObject(pair[1]);
+                            fillDirectUrls(providerUrls, allProviders, r.optJSONArray("line_options"), epIdx);
                         }
                     } catch (Exception ignored) {}
                 }
-                executor.shutdown();
+
+                // 7b) POST /v1/playback/resolve-line 解析官方线路
+                if (hasOfficial) {
+                    ArrayList<Object[]> officialJobs = new ArrayList<>();
+                    Map<String, Provider> pidMap = new HashMap<>();
+                    for (Provider p : allProviders) pidMap.put(p.id, p);
+
+                    for (String[] pair : allResolveResults) {
+                        int epIdx = Integer.parseInt(pair[0]);
+                        if (pair[1] == null) continue;
+                        JSONObject r;
+                        try { r = new JSONObject(pair[1]); } catch (Exception e) { continue; }
+                        JSONArray lo = r.optJSONArray("line_options");
+                        if (lo == null) continue;
+                        for (int i = 0; i < lo.length(); i++) {
+                            JSONObject line = lo.optJSONObject(i);
+                            if (line == null) continue;
+                            if (!line.optBoolean("resolve_required", true)) continue;
+                            if (!"resolve_ticket".equals(line.optString("url_kind", ""))) continue;
+                            String pid = line.optString("provider_id");
+                            Provider p = pidMap.get(pid);
+                            if (p == null || !p.needsResolveLine) continue;
+                            String url = line.optString("url", "");
+                            String ticket = url.startsWith("resolve://") ? url.substring("resolve://".length()) : "";
+                            if (TextUtils.isEmpty(ticket)) continue;
+                            officialJobs.add(new Object[]{epIdx, pid, ticket});
+                        }
+                    }
+
+                    if (!officialJobs.isEmpty()) {
+                        ArrayList<Future<Object[]>> lineFutures = new ArrayList<>();
+                        for (final Object[] job : officialJobs) {
+                            lineFutures.add(resolvePool.submit(new Callable<Object[]>() {
+                                @Override
+                                public Object[] call() {
+                                    int epIdx = (Integer) job[0];
+                                    String pid = (String) job[1];
+                                    String ticket = (String) job[2];
+                                    try {
+                                        JSONObject body = new JSONObject();
+                                        body.put("ticket", ticket);
+                                        String raw = post(SITE + "/v1/playback/resolve-line?view=compact", body.toString());
+                                        JSONObject resp = new JSONObject(raw);
+                                        JSONObject line = resp.optJSONObject("line");
+                                        if (line != null) {
+                                            String realUrl = line.optString("url", "");
+                                            if (!TextUtils.isEmpty(realUrl)) {
+                                                return new Object[]{epIdx, pid, realUrl};
+                                            }
+                                        }
+                                    } catch (Exception ignored) {}
+                                    return null;
+                                }
+                            }));
+                        }
+
+                        for (Future<Object[]> fut : lineFutures) {
+                            try {
+                                Object[] result = fut.get(REQUEST_TIMEOUT_SEC, TimeUnit.SECONDS);
+                                if (result != null) {
+                                    int epIdx = (Integer) result[0];
+                                    String pid = (String) result[1];
+                                    String realUrl = (String) result[2];
+                                    ArrayList<String> slot = providerUrls.get(pid);
+                                    if (slot != null && epIdx >= 0 && epIdx < slot.size()) {
+                                        if (TextUtils.isEmpty(slot.get(epIdx))) {
+                                            slot.set(epIdx, realUrl);
+                                        }
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }
+
+                resolvePool.shutdown();
             }
 
-            // 6) 组装 VodPlayFrom / VodPlayUrl
+            // 8) 组装 VodPlayFrom / VodPlayUrl
             ArrayList<String> fromList = new ArrayList<>();
             ArrayList<String> urlGroupList = new ArrayList<>();
-            for (Provider p : topProviders) {
-                fromList.add(p.label);
-                ArrayList<String> items = new ArrayList<>();
+            for (Provider p : allProviders) {
                 ArrayList<String> urls = providerUrls.get(p.id);
+                if (urls == null) continue;
+                ArrayList<String> items = new ArrayList<>();
                 for (int i = 0; i < allTitles.size(); i++) {
                     String url = i < urls.size() ? urls.get(i) : "";
                     if (!TextUtils.isEmpty(url)) {
                         items.add(allTitles.get(i) + "$" + url);
                     }
                 }
-                urlGroupList.add(join("#", items));
+                if (!items.isEmpty()) {
+                    fromList.add(p.label);
+                    urlGroupList.add(join("#", items));
+                }
             }
 
-            vod.setVodPlayFrom(join("$$$", fromList));
-            vod.setVodPlayUrl(join("$$$", urlGroupList));
+            if (!urlGroupList.isEmpty()) {
+                vod.setVodPlayFrom(join("$$$", fromList));
+                vod.setVodPlayUrl(join("$$$", urlGroupList));
+            }
             return Result.string(vod);
 
         } catch (Exception e) {
-            e.printStackTrace();
             return Result.string(empty);
         }
     }
@@ -321,6 +421,10 @@ public class Dongpian extends Spider {
         return searchContent(key, quick, "1");
     }
 
+    /**
+     * 原生搜索：GET /v1/browse/catalog?q=<keyword>&limit=50&page=N
+     * 注意：search= 参数在当前后端已失效，只有 q= 生效。
+     */
     @Override
     public String searchContent(String key, boolean quick, String pg) {
         ArrayList<Vod> list = new ArrayList<>();
@@ -328,96 +432,25 @@ public class Dongpian extends Spider {
         if (TextUtils.isEmpty(pg)) pg = "1";
 
         try {
-            String keyLower = key.toLowerCase();
+            // URL encode 关键字
+            String encodedKey = java.net.URLEncoder.encode(key, StandardCharsets.UTF_8.name());
+            int pageNum = Integer.parseInt(pg);
+            // 后端单页最大 50，page 参数从 1 开始
+            String url = SITE + "/v1/browse/catalog?q=" + encodedKey
+                    + "&limit=" + SEARCH_PAGE_LIMIT
+                    + "&page=" + pageNum;
 
-            // 并发：5 kind × SEARCH_MAX_PAGES 页的 browse catalog 请求
-            ExecutorService executor = Executors.newFixedThreadPool(RESOLVE_THREADS);
-            ArrayList<Future<String>> futures = new ArrayList<>();
-
-            for (String kind : KIND_IDS) {
-                for (int page = 1; page <= SEARCH_MAX_PAGES; page++) {
-                    final String url = SITE + "/v1/browse/catalog?page=" + page
-                            + "&limit=" + SEARCH_PAGE_LIMIT + "&sort=heat_desc&kind=" + kind;
-                    futures.add(executor.submit(new Callable<String>() {
-                        @Override
-                        public String call() {
-                            try {
-                                return get(url);
-                            } catch (Exception e) {
-                                return null;
-                            }
-                        }
-                    }));
-                }
-            }
-            executor.shutdown();
-
-            // 收集结果并过滤
-            HashSet<String> seenIds = new HashSet<>();
-            ArrayList<Vod> exactMatches = new ArrayList<>();
-            ArrayList<Vod> fuzzyMatches = new ArrayList<>();
-
-            for (Future<String> fut : futures) {
-                String raw;
-                try {
-                    raw = fut.get(RESOLVE_TIMEOUT_SEC, TimeUnit.SECONDS);
-                } catch (Exception e) {
-                    continue;
-                }
-                if (TextUtils.isEmpty(raw)) continue;
-
-                JSONObject root;
-                try {
-                    root = new JSONObject(raw);
-                } catch (Exception e) {
-                    continue;
-                }
-                JSONArray cards = root.optJSONArray("cards");
-                if (cards == null || cards.length() == 0) continue;
-
+            JSONObject root = new JSONObject(get(url));
+            JSONArray cards = root.optJSONArray("cards");
+            if (cards != null) {
                 for (int i = 0; i < cards.length(); i++) {
                     JSONObject card = cards.optJSONObject(i);
-                    if (card == null) continue;
-                    String id = card.optString("id");
-                    if (TextUtils.isEmpty(id) || seenIds.contains(id)) continue;
-
-                    String title = card.optString("title", "");
-                    String normalized = card.optString("normalized_title", "");
-                    String titleLower = title.toLowerCase();
-                    String normLower = normalized.toLowerCase();
-
-                    boolean exact = title.equals(key) || normalized.equals(key)
-                            || titleLower.equals(keyLower) || normLower.equals(keyLower);
-                    boolean fuzzy = title.contains(key) || normalized.contains(key)
-                            || titleLower.contains(keyLower) || normLower.contains(keyLower);
-
-                    if (exact) {
-                        seenIds.add(id);
-                        exactMatches.add(parseCard(card));
-                    } else if (fuzzy) {
-                        seenIds.add(id);
-                        fuzzyMatches.add(parseCard(card));
-                    }
+                    if (card != null) list.add(parseCard(card));
                 }
             }
-
-            // 精确匹配在前，模糊匹配在后
-            list.addAll(exactMatches);
-            list.addAll(fuzzyMatches);
-
-            // 分页返回（TVBox searchContent 的 pg 是客户端分页）
-            int pageNum = Integer.parseInt(pg);
-            int pageSize = 20;
-            int fromIdx = (pageNum - 1) * pageSize;
-            int toIdx = Math.min(fromIdx + pageSize, list.size());
-            if (fromIdx >= list.size()) {
-                return Result.string(new ArrayList<>());
-            }
-            ArrayList<Vod> pageResult = new ArrayList<>(list.subList(fromIdx, toIdx));
-            return Result.string(pageResult);
+            return Result.string(list);
 
         } catch (Exception e) {
-            e.printStackTrace();
             return Result.string(list);
         }
     }
@@ -434,49 +467,84 @@ public class Dongpian extends Spider {
         }
     }
 
-    // ==================== Provider 选择 + URL 填充 ====================
+    // ==================== Provider 选择 ====================
 
-    /** 从 line_options 里选 top-N 不同 provider（跳过 resolve:// 付费线路） */
-    private ArrayList<Provider> pickTopProviders(JSONArray lineOptions, int topN) {
+    /**
+     * 从 line_options 选出所有线路（官方 + 普通，按 provider_id 去重）。
+     * 先选官方线路（最多 MAX_OFFICIAL），再选普通线路（无上限直到 MAX_PROVIDERS）。
+     */
+    private ArrayList<Provider> pickAllProviders(JSONArray lineOptions) {
         ArrayList<Provider> result = new ArrayList<>();
         if (lineOptions == null) return result;
         Set<String> seen = new HashSet<>();
+        int officialCount = 0;
+        int directCount = 0;
+
+        // 第一遍：官方线路
         for (int i = 0; i < lineOptions.length(); i++) {
             JSONObject line = lineOptions.optJSONObject(i);
             if (line == null) continue;
+            boolean required = line.optBoolean("resolve_required", true);
+            String urlKind = line.optString("url_kind", "");
             String url = line.optString("url", "");
-            // 跳过付费/需二次 resolve 的线路
-            if (url.startsWith("resolve://")) continue;
             String pid = line.optString("provider_id");
             if (TextUtils.isEmpty(pid) || seen.contains(pid)) continue;
-            seen.add(pid);
-            String label = line.optString("display_label");
-            if (TextUtils.isEmpty(label)) label = line.optString("label");
-            if (TextUtils.isEmpty(label)) label = pid;
-            result.add(new Provider(pid, label, line.optString("play_from", ""), line.optInt("score", 0)));
-            if (result.size() >= topN) break;
+
+            if (required && "resolve_ticket".equals(urlKind) && url.startsWith("resolve://")) {
+                if (officialCount >= MAX_OFFICIAL) continue;
+                seen.add(pid);
+                officialCount++;
+                String label = line.optString("display_label");
+                if (TextUtils.isEmpty(label)) label = line.optString("label");
+                if (TextUtils.isEmpty(label)) label = pid;
+                result.add(new Provider(pid, label, line.optString("play_from", ""), true));
+            }
         }
+
+        // 第二遍：普通直链（全部）
+        for (int i = 0; i < lineOptions.length(); i++) {
+            JSONObject line = lineOptions.optJSONObject(i);
+            if (line == null) continue;
+            boolean required = line.optBoolean("resolve_required", true);
+            String urlKind = line.optString("url_kind", "");
+            String url = line.optString("url", "");
+            String pid = line.optString("provider_id");
+            if (TextUtils.isEmpty(pid) || seen.contains(pid)) continue;
+            if (directCount >= MAX_PROVIDERS) break;
+
+            if (!required && "m3u8".equals(urlKind) && !TextUtils.isEmpty(url)) {
+                seen.add(pid);
+                directCount++;
+                String label = line.optString("display_label");
+                if (TextUtils.isEmpty(label)) label = line.optString("label");
+                if (TextUtils.isEmpty(label)) label = pid;
+                result.add(new Provider(pid, label, line.optString("play_from", ""), false));
+            }
+        }
+
         return result;
     }
 
-    /** 根据一集的 line_options，填充到 providerUrls[providerId][epIdx] */
-    private void fillEpisodeUrls(Map<String, ArrayList<String>> providerUrls,
-                                  ArrayList<Provider> providers,
-                                  JSONArray lineOptions,
-                                  int epIdx) {
+    /** 根据一集的 line_options，填 direct 线路的 URL 到 providerUrls */
+    private void fillDirectUrls(Map<String, ArrayList<String>> providerUrls,
+                                 ArrayList<Provider> providers,
+                                 JSONArray lineOptions,
+                                 int epIdx) {
         if (lineOptions == null) return;
-        // 建 pid → Provider 快速查找
         Map<String, Provider> pidMap = new HashMap<>();
         for (Provider p : providers) pidMap.put(p.id, p);
 
         for (int i = 0; i < lineOptions.length(); i++) {
             JSONObject line = lineOptions.optJSONObject(i);
             if (line == null) continue;
+            if (line.optBoolean("resolve_required", true)) continue;
+            if (!"m3u8".equals(line.optString("url_kind", ""))) continue;
+
             String pid = line.optString("provider_id");
             Provider p = pidMap.get(pid);
-            if (p == null) continue;
+            if (p == null || p.needsResolveLine) continue;
             String url = line.optString("url", "");
-            if (TextUtils.isEmpty(url) || url.startsWith("resolve://")) continue;
+            if (TextUtils.isEmpty(url)) continue;
 
             ArrayList<String> slot = providerUrls.get(pid);
             if (slot != null && epIdx >= 0 && epIdx < slot.size()) {
@@ -492,13 +560,13 @@ public class Dongpian extends Spider {
         final String id;
         final String label;
         final String playFrom;
-        final int score;
+        final boolean needsResolveLine;
 
-        Provider(String id, String label, String playFrom, int score) {
+        Provider(String id, String label, String playFrom, boolean needsResolveLine) {
             this.id = id;
             this.label = label;
             this.playFrom = playFrom;
-            this.score = score;
+            this.needsResolveLine = needsResolveLine;
         }
     }
 
@@ -508,19 +576,14 @@ public class Dongpian extends Spider {
         return request("GET", url, null);
     }
 
-    /** 无签名 GET（baipiaozhe resolve / CDN） */
-    private String getPlain(String url) throws Exception {
-        Request req = new Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
-                .header("Accept", "application/json")
-                .header("Referer", "https://player.baipiaozhe.com/yjplayer.html")
-                .build();
-        try (Response resp = plainClient.newCall(req).execute()) {
-            return resp.body() == null ? "" : resp.body().string();
-        }
+    private String post(String url, String jsonBody) throws Exception {
+        return request("POST", url, jsonBody);
     }
 
+    /**
+     * HMAC-SHA256 签名请求。
+     * payload 格式：METHOD \n pathWithQuery \n timestamp \n nonce
+     */
     private String request(String method, String urlStr, String jsonBody) throws Exception {
         java.net.URL u = new java.net.URL(urlStr);
         String pathWithQuery = u.getPath();
