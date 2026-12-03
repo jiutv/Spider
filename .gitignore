@@ -2,3 +2,15 @@
 .idea
 *build
 /local.properties
+
+# 本地临时目录
+.kotlin/errors/
+.uploads/
+
+# IDE
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Gradle wrapper 自动生成
+gradle-app.setting

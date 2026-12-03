@@ -4,7 +4,6 @@ pluginManagement {
         maven { url 'https://maven.aliyun.com/repository/public/' }
         maven { url 'https://maven.aliyun.com/repository/google/' }
         maven { url 'https://maven.aliyun.com/repository/gradle-plugin/' }
-        maven { url 'https://maven.aliyun.com/repository/jcenter/'}
         maven { url 'https://maven.aliyun.com/repository/central/' }
         maven { url 'https://maven.aliyun.com/repository/mapr-public/' }
         gradlePluginPortal()
@@ -17,15 +16,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        // ===== 修复：本地 Maven 仓库放最前面，优先解析 =====
         mavenLocal()
         maven { url 'https://mirrors.huaweicloud.com/repository/maven/' }
         maven { url 'https://maven.aliyun.com/repository/public/' }
         maven { url 'https://maven.aliyun.com/repository/google/' }
-        maven { url 'https://maven.aliyun.com/repository/gradle-plugin/' }
-        maven { url 'https://maven.aliyun.com/repository/jcenter/'}
         maven { url 'https://maven.aliyun.com/repository/central/' }
-        maven { url 'https://maven.aliyun.com/repository/mapr-public/' }
         google()
         mavenCentral()
         maven { url "https://www.jitpack.io" }
@@ -33,4 +28,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AndroidCatVodSpider"
 include ':app'
-include ':tools'

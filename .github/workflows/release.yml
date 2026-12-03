@@ -1,0 +1,129 @@
+name: Release Spider Jar
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'workflow_dispatch 时是否也创建 GitHub Release（需要额外指定 tag）'
+        required: false
+        default: 'false'
+      tag_name:
+        description: '手动触发时要创建的 tag 名（如 v1.0.0），create_release=true 时必填'
+        required: false
+        default: ''
+      title:
+        description: 'Release 标题'
+        required: false
+        default: 'CatVod Spider Release'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'zulu'
+          cache: gradle
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x ./gradlew
+
+      - name: Clean & Build with Gradle
+        run: |
+          ./gradlew clean
+          ./gradlew app:buildCustomSpiderJar --refresh-dependencies
+
+      - name: Collect artifact info
+        id: artifact
+        run: |
+          JAR="jar/custom_spider.jar"
+          MD5="jar/custom_spider.jar.md5"
+          SIZE=$(stat -c%s "$JAR")
+          MD5_VAL=$(cat "$MD5")
+          echo "jar_path=$JAR" >> "$GITHUB_OUTPUT"
+          echo "md5_path=$MD5" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "md5=$MD5_VAL" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact (for debugging)
+        uses: actions/upload-artifact@v4
+        with:
+          name: spider-jar
+          path: |
+            jar/custom_spider.jar
+            jar/custom_spider.jar.md5
+          if-no-files-found: error
+
+      - name: Determine release tag
+        id: releasetag
+        run: |
+          if [ -n "${GITHUB_REF_NAME:-}" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.create_release }}" = "true" ] && [ -n "${{ inputs.tag_name }}" ]; then
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          TAG="${{ steps.releasetag.outputs.tag }}"
+          if [ -z "$TAG" ]; then
+            echo "changelog=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREV=$(git tag -l --sort=-creatordate | grep -v "^${TAG}$" | head -n 1)
+          {
+            echo "## 变更日志"
+            echo ""
+            if [ -n "$PREV" ]; then
+              git log --pretty=format:'- %s (%h)' "${PREV}..${TAG}"
+            else
+              echo "初始发布"
+            fi
+          } | tee >(set -a; cat > $RUNNER_TEMP/changelog.txt)
+          echo "changelog<<EOF" >> "$GITHUB_OUTPUT"
+          cat $RUNNER_TEMP/changelog.txt >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        if: steps.releasetag.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.releasetag.outputs.tag }}
+          name: ${{ inputs.title }} ${{ steps.releasetag.outputs.tag }}
+          body: |
+            ## 产物信息
+
+            | 项 | 值 |
+            |---|---|
+            | Jar 文件 | `custom_spider.jar` |
+            | 体积 | ${{ steps.artifact.outputs.size }} 字节 (~$(echo "scale=2; ${{ steps.artifact.outputs.size }} / 1024" | bc 2>/dev/null || echo N/A) KB) |
+            | MD5 | `${{ steps.artifact.outputs.md5 }}` |
+            | 构建类型 | release (R8 minified) |
+            | compileSdk | 35 |
+
+            ${{ steps.changelog.outputs.changelog }}
+
+            ## 使用说明
+
+            - 下载 `custom_spider.jar` 即可
+            - 可对照 `custom_spider.jar.md5` 校验完整性
+          files: |
+            jar/custom_spider.jar
+            jar/custom_spider.jar.md5
+          draft: false
+          prerelease: ${{ contains(steps.releasetag.outputs.tag, '-') }}

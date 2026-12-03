@@ -3,20 +3,24 @@ plugins {
     id 'ru.cleverpumpkin.proguard-dictionaries-generator'
     id 'org.jetbrains.kotlin.android'
 }
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(17)
     }
 }
+
 android {
     namespace 'com.github.catvod'
-    compileSdk 34
+    compileSdk 35
+
     defaultConfig {
         applicationId "com.github.catvod.demo"
         minSdk 16
-        targetSdk 34
+        targetSdk 35
         ndk { abiFilters "arm64-v8a" }
     }
+
     buildTypes {
         release {
             minifyEnabled true
@@ -29,20 +33,27 @@ android {
             }
         }
     }
+
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
+
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
     }
+
     kotlinOptions {
-        jvmTarget = "11"
+        jvmTarget = "17"
     }
-    packagingOptions {
-        exclude 'META-INF/*'
+
+    packaging {
+        resources {
+            excludes += ['META-INF/*']
+        }
     }
+
     configurations.configureEach {
         resolutionStrategy {
             force 'com.squareup.okhttp3:okhttp:3.12.13'
@@ -54,124 +65,98 @@ dependencies {
     implementation 'com.github.thegrizzlylabs:sardine-android:0.9'
     implementation 'wang.harlon.quickjs:wrapper-android:2.0.0'
     implementation 'com.squareup.okhttp3:okhttp:3.12.13'
-    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'com.google.code.gson:gson:2.12.1'
     implementation 'cn.wanghaomiao:JsoupXpath:2.5.1'
-    implementation 'com.google.zxing:core:3.3.0'
+    implementation 'com.google.zxing:core:3.5.3'
     implementation 'com.orhanobut:logger:2.2.0'
-    implementation 'org.jsoup:jsoup:1.15.3'
-    implementation 'androidx.core:core-ktx:1.10.1'
+    implementation 'org.jsoup:jsoup:1.18.3'
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'commons-codec:commons-codec:1.17.2'
+    implementation files("${projectDir}/libs/tess-two-9.1.0.aar")
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0"
+
     testImplementation "io.github.dokar3:quickjs-kt-jvm:1.0.0-alpha13"
     testImplementation 'org.nanohttpd:nanohttpd:2.3.1'
-    implementation 'commons-codec:commons-codec:1.17.1'
-    testImplementation 'junit:junit:4.12'
-    testImplementation 'org.mockito:mockito-core:5.12.0'
-    testImplementation "org.robolectric:robolectric:4.13"
-    testImplementation 'cn.hutool:hutool-all:5.8.26'
-    implementation files("${projectDir}/libs/tess-two-9.1.0.aar")
-    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1"
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.mockito:mockito-core:5.14.2'
+    testImplementation "org.robolectric:robolectric:4.14.1"
+    testImplementation 'cn.hutool:hutool-all:5.8.34'
+}
 
-    task buildCustomSpiderJar {
-        doLast {
-            def workDir = file("${projectDir}").parentFile
-            def spiderJarDir = file("$workDir/jar/spider.jar")
-            def smaliOutputDir = file("$workDir/jar/Smali_classes")
-            def customSpiderJar = file("$workDir/jar/custom_spider.jar")
-            def baksmaliJar = file("$workDir/jar/3rd/baksmali-2.5.2.jar")
-            def apktoolJar = file("$workDir/jar/3rd/apktool_2.4.1.jar")
-            def classesDex = file("$workDir/app/build/intermediates/dex/release/minifyReleaseWithR8/classes.dex")
-            def indexJsonFile = file("$workDir/json/index.json")
-            if (customSpiderJar.exists()) {
-                customSpiderJar.delete()
-            }
-            if (smaliOutputDir.exists()) {
-                delete(smaliOutputDir)
-            }
-            javaexec {
-                main = "-jar"
-                args = [
-                        baksmaliJar.absolutePath,
-                        "d",
-                        classesDex.absolutePath,
-                        "-o",
-                        smaliOutputDir.absolutePath
-                ]
-            }
+task buildCustomSpiderJar {
+    doLast {
+        def workDir = file("${projectDir}").parentFile
+        def spiderJarDir = file("$workDir/jar/spider.jar")
+        def smaliOutputDir = file("$workDir/jar/Smali_classes")
+        def customSpiderJar = file("$workDir/jar/custom_spider.jar")
+        def baksmaliJar = file("$workDir/jar/3rd/baksmali-2.5.2.jar")
+        def apktoolJar = file("$workDir/jar/3rd/apktool_2.4.1.jar")
+        def classesDex = file("$workDir/app/build/intermediates/dex/release/minifyReleaseWithR8/classes.dex")
+        def indexJsonFile = file("$workDir/json/index.json")
 
-            // ===== 修复：目标目录也包含 googlecode =====
-            def targetDirs = [
-                    file("$spiderJarDir/smali/com/github/catvod/spider"),
-                    file("$spiderJarDir/smali/com/github/catvod/parser"),
-                    file("$spiderJarDir/smali/com/github/catvod/js")
-            ]
-            targetDirs.each { dir ->
-                if (dir.exists()) {
-                    delete(dir)
-                }
-            }
-            def targetBaseDir = file("$spiderJarDir/smali/com/github/catvod")
-            if (!targetBaseDir.exists()) {
-                targetBaseDir.mkdirs()
-            }
-            def sourceDirs = [
-                    file("$smaliOutputDir/com/github/catvod/spider"),
-                    file("$smaliOutputDir/com/github/catvod/parser"),
-                    file("$smaliOutputDir/com/github/catvod/js")
-            ]
-            def targetPaths = [
-                    file("$targetBaseDir/spider"),
-                    file("$targetBaseDir/parser"),
-                    file("$targetBaseDir/js")
-            ]
-            sourceDirs.eachWithIndex { src, idx ->
-                if (src.exists()) {
-                    copy {
-                        from src
-                        into targetPaths[idx]
-                    }
-                    delete(src)
-                }
-            }
+        // 清理旧产物
+        if (customSpiderJar.exists()) customSpiderJar.delete()
+        def md5File = file("$workDir/jar/custom_spider.jar.md5")
+        if (md5File.exists()) md5File.delete()
+        if (smaliOutputDir.exists()) delete(smaliOutputDir)
 
-            // ===== 移除 OCR 打包以控制 jar 体积（FengYe 的验证码识别将不可用）=====
-            delete(file("$spiderJarDir/lib"))
-            delete(file("$spiderJarDir/assets/tessdata"))
-            delete(file("$spiderJarDir/smali/com/googlecode"))
-
-            javaexec {
-                main = "-jar"
-                args = [
-                        apktoolJar.absolutePath,
-                        "b",
-                        spiderJarDir.absolutePath,
-                        "-c"
-                ]
-            }
-            def distJar = file("$spiderJarDir/dist/dex.jar")
-            if (distJar.exists()) {
-                copy {
-                    from distJar
-                    into file("$workDir/jar")
-                    rename "dex.jar", "custom_spider.jar"
-                }
-            }
-            def md5File = file("$workDir/jar/custom_spider.jar.md5")
-            def md5 = java.security.MessageDigest.getInstance("MD5").digest(customSpiderJar.bytes).encodeHex().toString()
-            md5File.text = md5
-            def indexJsonContent = indexJsonFile.text
-            def updatedContent = indexJsonContent.replaceAll(
-                    /("spider":\s*"[^;]+;md5;)[^"]+"/,
-                    '$1' + md5 + '"'
-            )
-            indexJsonFile.write(updatedContent)
-            delete(
-                    "$spiderJarDir/build",
-                    "$spiderJarDir/smali",
-                    "$spiderJarDir/dist",
-                    smaliOutputDir
-            )
+        // baksmali 反编译 dex
+        exec {
+            commandLine "java", "-jar", baksmaliJar.absolutePath, "d", classesDex.absolutePath, "-o", smaliOutputDir.absolutePath
         }
+
+        // 准备 spiderJarDir 的 smali 目录
+        [
+                file("$spiderJarDir/smali/com/github/catvod/spider"),
+                file("$spiderJarDir/smali/com/github/catvod/parser"),
+                file("$spiderJarDir/smali/com/github/catvod/js"),
+        ].each { dir -> if (dir.exists()) delete(dir) }
+
+        def targetBaseDir = file("$spiderJarDir/smali/com/github/catvod")
+        if (!targetBaseDir.exists()) targetBaseDir.mkdirs()
+
+        // 合并 smali
+        def srcMap = [
+                file("$smaliOutputDir/com/github/catvod/spider") : file("$targetBaseDir/spider"),
+                file("$smaliOutputDir/com/github/catvod/parser") : file("$targetBaseDir/parser"),
+                file("$smaliOutputDir/com/github/catvod/js")     : file("$targetBaseDir/js"),
+        ]
+        srcMap.each { src, target ->
+            if (src.exists()) {
+                copy { from src; into target }
+                delete(src)
+            }
+        }
+
+        // 移除 OCR 打包以控制 jar 体积（FengYe 的验证码识别将不可用）
+        delete(file("$spiderJarDir/lib"))
+        delete(file("$spiderJarDir/assets/tessdata"))
+        delete(file("$spiderJarDir/smali/com/googlecode"))
+
+        // apktool 回编
+        exec {
+            commandLine "java", "-jar", apktoolJar.absolutePath, "b", spiderJarDir.absolutePath, "-c"
+        }
+
+        // 复制产物并重命名
+        def distJar = file("$spiderJarDir/dist/dex.jar")
+        if (distJar.exists()) {
+            copy { from distJar; into file("$workDir/jar"); rename "dex.jar", "custom_spider.jar" }
+        }
+
+        // 生成 MD5 并更新 index.json
+        def md5Hex = customSpiderJar.bytes.encodeHex().toString()
+        file("$workDir/jar/custom_spider.jar.md5").text = md5Hex
+        indexJsonFile.text = indexJsonFile.text.replaceAll(
+                /("spider":\s*"[^;]+;md5;)[^"]+"/,
+                '$1' + md5Hex + '"'
+        )
+
+        // 清理临时目录
+        delete("$spiderJarDir/build", "$spiderJarDir/smali", "$spiderJarDir/dist", smaliOutputDir)
     }
-    tasks.named('buildCustomSpiderJar') {
-        dependsOn 'assembleRelease'
-    }
+}
+
+tasks.named('buildCustomSpiderJar') {
+    dependsOn 'assembleRelease'
 }

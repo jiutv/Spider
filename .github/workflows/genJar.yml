@@ -5,6 +5,10 @@ on:
     branches: [ "multiThread" ]
   workflow_dispatch:
 
+concurrency:
+  group: jar-gen-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
