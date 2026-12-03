@@ -83,7 +83,8 @@ dependencies {
     testImplementation 'cn.hutool:hutool-all:5.8.34'
 }
 
-task buildCustomSpiderJar {
+tasks.register('buildCustomSpiderJar') {
+    dependsOn 'assembleRelease'
     doLast {
         def workDir = file("${projectDir}").parentFile
         def spiderJarDir = file("$workDir/jar/spider.jar")
@@ -155,8 +156,4 @@ task buildCustomSpiderJar {
         // 清理临时目录
         delete("$spiderJarDir/build", "$spiderJarDir/smali", "$spiderJarDir/dist", smaliOutputDir)
     }
-}
-
-tasks.named('buildCustomSpiderJar') {
-    dependsOn 'assembleRelease'
 }
