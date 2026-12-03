@@ -151,8 +151,14 @@ tasks.register('buildCustomSpiderJar') {
         }
 
         // 生成 MD5 并更新 index.json
-        def md5Hex = customSpiderJar.bytes.encodeHex().toString()
-        file("$workDir/jar/custom_spider.jar.md5").text = md5Hex
+        def md5 = java.security.MessageDigest.getInstance("MD5")
+        def fis = new java.io.FileInputStream(customSpiderJar)
+        def buf = new byte[8192]
+        int n
+        while ((n = fis.read(buf)) > 0) { md5.update(buf, 0, n) }
+        fis.close()
+        def md5Hex = md5.digest().encodeHex().toString().toLowerCase(Locale.ROOT)
+        new java.io.File("$workDir/jar/custom_spider.jar.md5").text = md5Hex
         indexJsonFile.text = indexJsonFile.text.replaceAll(
                 /("spider":\s*"[^;]+;md5;)[^"]+"/,
                 '$1' + md5Hex + '"'
