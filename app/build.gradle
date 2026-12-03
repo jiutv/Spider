@@ -117,12 +117,18 @@ tasks.register('buildCustomSpiderJar') {
         if (!targetBaseDir.exists()) targetBaseDir.mkdirs()
 
         // 合并 smali
-        def srcMap = [
-                file("$smaliOutputDir/com/github/catvod/spider") : file("$targetBaseDir/spider"),
-                file("$smaliOutputDir/com/github/catvod/parser") : file("$targetBaseDir/parser"),
-                file("$smaliOutputDir/com/github/catvod/js")     : file("$targetBaseDir/js"),
+        def srcDirs = [
+                file("$smaliOutputDir/com/github/catvod/spider"),
+                file("$smaliOutputDir/com/github/catvod/parser"),
+                file("$smaliOutputDir/com/github/catvod/js"),
         ]
-        srcMap.each { src, target ->
+        def targetDirs = [
+                file("$targetBaseDir/spider"),
+                file("$targetBaseDir/parser"),
+                file("$targetBaseDir/js"),
+        ]
+        srcDirs.eachWithIndex { src, idx ->
+            def target = targetDirs[idx]
             if (src.exists()) {
                 copy { from src; into target }
                 delete(src)
