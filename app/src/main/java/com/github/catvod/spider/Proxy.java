@@ -18,7 +18,14 @@ public class Proxy extends Spider {
     private static int port = -1;
 
     public static Object[] proxy(Map<String, String> params) throws Exception {
-        switch (params.get("do")) {
+        String action = params.get("do");
+        // Hxq 等 amns 源的代理由壳的原生 Init.proxyInvoke 处理，优先交给它。
+        // do=ck 是本地端口探测，必须走下面的固定返回。
+        if (action != null && !"ck".equals(action)) {
+            Object[] amns = HxqAmns.proxy(params);
+            if (amns != null) return amns;
+        }
+        switch (action) {
             case "ck":
                 return new Object[]{200, "text/plain; charset=utf-8", new ByteArrayInputStream("ok".getBytes("UTF-8"))};
             case "ali":

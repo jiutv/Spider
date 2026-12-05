@@ -42,6 +42,8 @@ public class HxqAmns extends Spider {
     private static final String SHELL_URL = "https://nos.netease.com/vcloud-statistic/nrtc/88d66077-6094-417f-9ed5-0d838d489389.png";
     private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36";
 
+    private static volatile Class<?> shellInit;
+
     private Spider real;
 
     @Override
@@ -87,9 +89,27 @@ public class HxqAmns extends Spider {
         }
         Method initMethod = init.getMethod("init", Context.class);
         initMethod.invoke(null, app);
+        shellInit = init;
 
         Class<?> cls = loader.loadClass("com.github.catvod.spider.HxqAmns");
         return (Spider) cls.newInstance();
+    }
+
+    /**
+     * 壳的原生代理入口。宿主收到的 proxy:// 请求（或 Proxy.getUrl() 生成的
+     * 127.0.0.1:9978/proxy?do=... 请求）由 Proxy.proxy 分发到这里，
+     * 最终等价于原版壳 Proxy.proxy -> Init.proxyInvoke。
+     */
+    public static Object[] proxy(Map<String, String> params) {
+        Class<?> init = shellInit;
+        if (init == null) return null;
+        try {
+            Method method = init.getMethod("proxyInvoke", Map.class);
+            return (Object[]) method.invoke(null, params);
+        } catch (Throwable e) {
+            SpiderDebug.log("HxqAmns proxy error: " + e);
+            return null;
+        }
     }
 
     private void download(String url, File file) throws IOException {
@@ -163,7 +183,9 @@ public class HxqAmns extends Spider {
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
-        return real.playerContent(flag, id, vipFlags);
+        String result = real.playerContent(flag, id, vipFlags);
+        SpiderDebug.log("HxqAmns playerContent flag=" + flag + " id=" + id + " vip=" + vipFlags + " -> " + result);
+        return result;
     }
 
     @Override
@@ -188,6 +210,8 @@ public class HxqAmns extends Spider {
 
     @Override
     public Object[] proxyLocal(Map<String, String> params) throws Exception {
+        Object[] result = proxy(params);
+        if (result != null) return result;
         return real.proxyLocal(params);
     }
 
