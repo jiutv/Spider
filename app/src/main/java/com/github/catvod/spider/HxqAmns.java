@@ -49,8 +49,27 @@ public class HxqAmns extends Spider {
 
     @Override
     public void init(Context context, String extend) throws Exception {
-        if (real == null) real = load(context);
-        real.init(context, extend);
+        if (real == null) {
+            try {
+                real = load(context);
+            } catch (Throwable e) {
+                // 只影响本源。若向上抛，宿主会把整个 custom_spider.jar 判为不可用，
+                // 连累同 jar 的其它源（日志里的“JAR 暂时不可用”）。
+                SpiderDebug.log("HxqAmns 初始化失败: " + rootMessage(e));
+                return;
+            }
+        }
+        try {
+            real.init(context, extend);
+        } catch (Throwable e) {
+            SpiderDebug.log("HxqAmns real.init 失败: " + rootMessage(e));
+        }
+    }
+
+    private static String rootMessage(Throwable e) {
+        Throwable t = e;
+        while (t.getCause() != null && t.getCause() != t) t = t.getCause();
+        return t.getClass().getSimpleName() + ": " + t.getMessage();
     }
 
     private Spider load(Context context) throws Exception {
@@ -92,9 +111,7 @@ public class HxqAmns extends Spider {
         try {
             initMethod.invoke(null, app);
         } catch (InvocationTargetException e) {
-            Throwable root = e.getCause();
-            while (root != null && root.getCause() != null && root.getCause() != root) root = root.getCause();
-            String msg = root == null ? String.valueOf(e) : root.getClass().getSimpleName() + ": " + root.getMessage();
+            String msg = rootMessage(e);
             SpiderDebug.log("HxqAmns Init.init 失败根因: " + msg);
             throw new IllegalStateException("HxqAmns Init.init 失败: " + msg);
         }
@@ -162,12 +179,12 @@ public class HxqAmns extends Spider {
 
     @Override
     public String homeContent(boolean filter) throws Exception {
-        return real.homeContent(filter);
+        return real == null ? "" : real.homeContent(filter);
     }
 
     @Override
     public String homeVideoContent() throws Exception {
-        return real.homeVideoContent();
+        return real == null ? "" : real.homeVideoContent();
     }
 
     /**
@@ -185,26 +202,27 @@ public class HxqAmns extends Spider {
 
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
-        return real.categoryContent(tid, pg, filter, extend);
+        return real == null ? "" : real.categoryContent(tid, pg, filter, extend);
     }
 
     @Override
     public String detailContent(List<String> ids) throws Exception {
-        return real.detailContent(ids);
+        return real == null ? "" : real.detailContent(ids);
     }
 
     @Override
     public String searchContent(String key, boolean quick) throws Exception {
-        return real.searchContent(key, quick);
+        return real == null ? "" : real.searchContent(key, quick);
     }
 
     @Override
     public String searchContent(String key, boolean quick, String pg) throws Exception {
-        return real.searchContent(key, quick, pg);
+        return real == null ? "" : real.searchContent(key, quick, pg);
     }
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
+        if (real == null) return "";
         String result = real.playerContent(flag, id, vipFlags);
         SpiderDebug.log("HxqAmns playerContent flag=" + flag + " id=" + id + " vip=" + vipFlags + " -> " + result);
         return result;
@@ -217,19 +235,19 @@ public class HxqAmns extends Spider {
 
     @Override
     public boolean isVideoFormat(String url) throws Exception {
-        return real.isVideoFormat(url);
+        return real != null && real.isVideoFormat(url);
     }
 
     @Override
     public boolean manualVideoCheck() throws Exception {
-        return real.manualVideoCheck();
+        return real != null && real.manualVideoCheck();
     }
 
     @Override
     public Object[] proxyLocal(Map<String, String> params) throws Exception {
         Object[] result = proxy(params);
         if (result != null) return result;
-        return real.proxyLocal(params);
+        return real == null ? null : real.proxyLocal(params);
     }
 
     @Override
