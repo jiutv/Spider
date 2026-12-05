@@ -66,7 +66,7 @@ public class HxqAmns extends Spider {
         DexClassLoader loader = new DexClassLoader(dex.getAbsolutePath(), dir.getAbsolutePath(), null, HxqAmns.class.getClassLoader()) {
             @Override
             protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-                if (name.startsWith("com.github.catvod.spider.")) {
+                if (name.startsWith("com.github.catvod.spider.") && !"com.github.catvod.spider.Proxy".equals(name)) {
                     try {
                         Class<?> cls = findClass(name);
                         if (resolve) resolveClass(cls);
@@ -161,6 +161,19 @@ public class HxqAmns extends Spider {
         return real.homeVideoContent();
     }
 
+    /**
+     * 壳的 AowuShinidie 声明了 liveContent，但仓库 Spider 基类没有，
+     * 这里补齐转发，行为与原版一致。
+     */
+    public String liveContent(String url) throws Exception {
+        if (real == null) return "";
+        try {
+            return (String) real.getClass().getMethod("liveContent", String.class).invoke(real, url);
+        } catch (NoSuchMethodException e) {
+            return "";
+        }
+    }
+
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
         return real.categoryContent(tid, pg, filter, extend);
@@ -190,12 +203,7 @@ public class HxqAmns extends Spider {
 
     @Override
     public String action(String action) {
-        try {
-            return real.action(action);
-        } catch (Throwable e) {
-            SpiderDebug.log("HxqAmns action error: " + e.getMessage());
-            return "";
-        }
+        return real == null ? "" : real.action(action);
     }
 
     @Override
