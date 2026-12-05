@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -88,7 +89,15 @@ public class HxqAmns extends Spider {
             if (ctx instanceof Application) app = ctx;
         }
         Method initMethod = init.getMethod("init", Context.class);
-        initMethod.invoke(null, app);
+        try {
+            initMethod.invoke(null, app);
+        } catch (InvocationTargetException e) {
+            Throwable root = e.getCause();
+            while (root != null && root.getCause() != null && root.getCause() != root) root = root.getCause();
+            String msg = root == null ? String.valueOf(e) : root.getClass().getSimpleName() + ": " + root.getMessage();
+            SpiderDebug.log("HxqAmns Init.init 失败根因: " + msg);
+            throw new IllegalStateException("HxqAmns Init.init 失败: " + msg);
+        }
         shellInit = init;
 
         Class<?> cls = loader.loadClass("com.github.catvod.spider.HxqAmns");
