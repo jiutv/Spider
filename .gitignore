@@ -7,6 +7,14 @@
 .kotlin/errors/
 .uploads/
 
+# 调试/交付用的原始 jar，不入库
+/woshinidie.jar
+
+# 打包中间产物
+/jar/Smali_classes/
+/jar/spider.jar/build/
+/jar/spider.jar/dist/
+
 # IDE
 .vscode/
 .DS_Store
