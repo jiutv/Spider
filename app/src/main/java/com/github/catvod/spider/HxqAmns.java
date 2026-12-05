@@ -1,5 +1,6 @@
 package com.github.catvod.spider;
 
+import android.app.Application;
 import android.content.Context;
 
 import com.github.catvod.crawler.Spider;
@@ -10,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.HashMap;
@@ -73,6 +75,18 @@ public class HxqAmns extends Spider {
                 return super.loadClass(name, resolve);
             }
         };
+
+        // 壳的加载链路：HxqAmns -> AowuShinidie 构造器 -> Init.getSpider ->
+        // NativeAmns 静态初始化 -> Init.context().getCacheDir()。
+        // 必须先调用壳的 Init.init(context) 注入 Application，否则 context 为 null 会 NPE。
+        Class<?> init = loader.loadClass("com.github.catvod.spider.Init");
+        Context app = context;
+        if (!(app instanceof Application)) {
+            Context ctx = context.getApplicationContext();
+            if (ctx instanceof Application) app = ctx;
+        }
+        Method initMethod = init.getMethod("init", Context.class);
+        initMethod.invoke(null, app);
 
         Class<?> cls = loader.loadClass("com.github.catvod.spider.HxqAmns");
         return (Spider) cls.newInstance();
