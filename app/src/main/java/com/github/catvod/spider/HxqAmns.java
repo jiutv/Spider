@@ -49,6 +49,19 @@ public class HxqAmns extends Spider {
 
     @Override
     public void init(Context context, String extend) throws Exception {
+        // 仓库的 Init 负责启动本地代理服务（Launcher.startServer）。
+        // 列表/详情走直连不受影响，但播放地址是 127.0.0.1:port/proxy，
+        // 服务没起来时 Proxy.getUrl() 的 port 为 -1，播放必挂。此调用幂等。
+        try {
+            Context app = context;
+            if (!(app instanceof Application)) {
+                Context ctx = context.getApplicationContext();
+                if (ctx instanceof Application) app = ctx;
+            }
+            Init.init(app);
+        } catch (Throwable e) {
+            SpiderDebug.log("HxqAmns 启动本地代理失败: " + rootMessage(e));
+        }
         if (real == null) {
             try {
                 real = load(context);
