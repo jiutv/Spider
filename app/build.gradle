@@ -71,7 +71,6 @@ dependencies {
     implementation 'com.orhanobut:logger:2.2.0'
     implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'commons-codec:commons-codec:1.17.2'
-    implementation files("${projectDir}/libs/tess-two-9.1.0.aar")
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0"
 
     testImplementation "io.github.dokar3:quickjs-kt-jvm:1.0.0-alpha13"
@@ -134,7 +133,7 @@ tasks.register('buildCustomSpiderJar') {
             }
         }
 
-        // 移除 OCR 打包以控制 jar 体积（FengYe 的验证码识别将不可用）
+        // 移除 OCR 打包以控制 jar 体积
         delete(file("$spiderJarDir/lib"))
         delete(file("$spiderJarDir/assets/tessdata"))
         delete(file("$spiderJarDir/smali/com/googlecode"))
