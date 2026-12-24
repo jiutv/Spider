@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  */
 public class Jpys extends Spider {
 
-    private static final String SITE_URL = "https://y2s52n7.com";
+    private static final String SITE_URL = "https://jpyy.com";
     private static final String SEARCH_URL = SITE_URL + "/vod/search/{wd}";
     private static final String CATE_URL = SITE_URL + "/vod/show/id/{cateId}/page/{catePg}";
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/116.0.0.0 Mobile Safari/537.36";
