@@ -88,24 +88,6 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "filterable": 1
     },
     {
-      "key": "玩偶",
-      "name": "玩偶哥哥",
-      "type": 3,
-      "api": "csp_Wogg",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": "{\"site\": [\"https://www.wogg.net/\",\"https://wogg.xxooo.cf/\"]}"
-    },
-  {
-      "key": "TgSearch",
-      "name": "TgSearch|Pan",
-      "type": 3,
-      "api": "csp_TgSearch",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
       "key": "DianYingYunJi",
       "name": "电影云集",
       "type": 3,
