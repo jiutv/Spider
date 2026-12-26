@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * @author zhixc
@@ -38,29 +40,45 @@ public class QiLeSo extends Cloud {
     public String detailContent(List<String> shareUrl) throws Exception {
         SpiderDebug.log("qileso detail args:" + Json.toJson(shareUrl));
 
-        String html = OkHttp.string(shareUrl.get(0), getHeader());
-        Document doc = Jsoup.parse(html);
-        Element elements = doc.selectFirst("#body > div > div.thread-body > div.thread-content.message.break-all > p > a");
-        SpiderDebug.log("qileso detail shareurl:" + elements.attr("href"));
+        String id = shareUrl.get(0);
+        // 已在搜索页直接拿到网盘分享地址
+        if (isShareUrl(id)) return super.detailContent(shareUrl);
 
-
-        String result = super.detailContent(List.of(elements.attr("href")));
-        SpiderDebug.log("qileso detail:" + result);
-        return result;
+        String html = OkHttp.string(id, getHeader());
+        Matcher matcher = SHARE_PATTERN.matcher(html);
+        if (matcher.find()) {
+            String url = matcher.group();
+            SpiderDebug.log("qileso detail shareurl:" + url);
+            return super.detailContent(List.of(url));
+        }
+        return "";
     }
 
     @Override
     public String searchContent(String key, boolean quick) throws Exception {
-        String url = URL + "?s=" + URLEncoder.encode(key, Charset.defaultCharset().name());
+        // 新版搜索路径为 /s/{keyword}.html，旧的 ?s= 会被 Cloudflare 403
+        String url = URL + "s/" + URLEncoder.encode(key, "UTF-8") + ".html";
 
         String html = OkHttp.string(url, getHeader());
         Document doc = Jsoup.parse(html);
         List<Vod> list = new ArrayList<>();
 
-        Elements elements = doc.select(" ul.list-group > li.list-group-item > div.subject > h2 > a");
-        for (Element element : elements) {
-            String id = element.attr("href");
-            String name = element.text();
+        // <div class="list"><div class="item"><a class="title">标题</a>...<a href="/d/13834.html">
+        for (Element item : doc.select("div.list > div.item")) {
+            Element title = item.selectFirst("a.title");
+            if (title == null) continue;
+            String name = title.text().trim();
+            if (name.isEmpty()) continue;
+
+            // 列表里 copyText(...) 内已带网盘分享地址，直接复用，省一次详情请求
+            Matcher share = SHARE_PATTERN.matcher(item.html());
+            String id = share.find() ? share.group() : "";
+
+            if (id.isEmpty()) {
+                Element detail = item.selectFirst("a[href^=/d/]");
+                if (detail == null) continue;
+                id = detail.attr("abs:href");
+            }
             list.add(new Vod(id, name, ""));
         }
 
@@ -68,4 +86,11 @@ public class QiLeSo extends Cloud {
 
         return Result.string(list);
     }
+
+    private boolean isShareUrl(String url) {
+        return url != null && url.startsWith("http") && SHARE_PATTERN.matcher(url).find();
+    }
+
+    private static final Pattern SHARE_PATTERN = Pattern.compile(
+            "https://(?:pan\\.quark\\.cn|pan\\.baidu\\.com|www\\.aliyundrive\\.com|cloud\\.189\\.cn|www\\.123pan\\.com|www\\.123684\\.com)/[A-Za-z0-9/_?=&.-]+");
 }

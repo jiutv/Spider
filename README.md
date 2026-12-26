@@ -96,34 +96,7 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "changeable": 1,
       "ext": "{\"site\": [\"https://www.wogg.net/\",\"https://wogg.xxooo.cf/\"]}"
     },
-
-    {
-      "key": "PanTa",
-      "name": "盘他|139Pan",
-      "type": 3,
-      "api": "csp_PanTa",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
-      "key": "LeiJing",
-      "name": "雷鲸|189Pan",
-      "type": 3,
-      "api": "csp_LeiJing",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
-      "key": "BiXin",
-      "name": "彼心|139Pan",
-      "type": 3,
-      "api": "csp_BiXin",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },  {
+  {
       "key": "TgSearch",
       "name": "TgSearch|Pan",
       "type": 3,
@@ -133,28 +106,10 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "ext": {}
     },
     {
-      "key": "KuaKeBa",
-      "name": "夸克吧",
-      "type": 3,
-      "api": "csp_KuaKeBa",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
       "key": "DianYingYunJi",
       "name": "电影云集",
       "type": 3,
       "api": "csp_DianYingYunJi",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
-      "key": "KuaKeS",
-      "name": "夸克网盘社",
-      "type": 3,
-      "api": "csp_KuaKeS",
       "searchable": 1,
       "changeable": 1,
       "ext": {}
@@ -213,34 +168,10 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "filterable": 1
     },
     {
-      "key": "YunPanBa",
-      "name": "云盘吧",
-      "type": 3,
-      "api": "csp_YunPanBa",
-      "searchable": 1,
-      "timeout": 30
-    },
-    {
       "key": "QiLeSo",
       "name": "奇乐搜┃搜索",
       "type": 3,
       "api": "csp_QiLeSo",
-      "searchable": 1,
-      "timeout": 30
-    },
-    {
-      "key": "PanSearch",
-      "name": "盘搜┃搜索",
-      "type": 3,
-      "api": "csp_PanSearch",
-      "searchable": 1,
-      "timeout": 30
-    },
-    {
-      "key": "TianYiSo",
-      "name": "天翼┃搜索",
-      "type": 3,
-      "api": "csp_TianYiSo",
       "searchable": 1,
       "timeout": 30
     },
