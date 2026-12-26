@@ -4,6 +4,7 @@ import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderDebug;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -17,9 +18,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Jpys - TVBox爬虫 (针对 y2s52n7.com)
- * 站点: Next.js SSR架构影视站
+ * Jpys - TVBox爬虫 (站点: jpyy.com)
+ * 架构: Next.js SSR架构影视站
+ * 说明: jpyy.com 已 302 跳转 -> crs84e.com -> m.crs84e.com（移动端），故直连 m.crs84e.com
  * 生成时间: 2026-08-16
+ * 更新时间: 2026-12-27（适配新域名、新版卡片结构、新版播放地址 /vod/play/{id}/{sid}/{nid}）
  *
  * 使用方法:
  * 1. 将此文件放入 CatVodTVSpider 项目的 com.github.catvod.spider 包下
@@ -28,7 +31,7 @@ import java.util.regex.Pattern;
  */
 public class Jpys extends Spider {
 
-    private static final String SITE_URL = "https://jpyy.com";
+    private static final String SITE_URL = "https://m.crs84e.com";
     private static final String SEARCH_URL = SITE_URL + "/vod/search/{wd}";
     private static final String CATE_URL = SITE_URL + "/vod/show/id/{cateId}/page/{catePg}";
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/116.0.0.0 Mobile Safari/537.36";
@@ -98,11 +101,22 @@ public class Jpys extends Spider {
             String html = fetch(urlBuilder.toString());
             JSONArray list = parseVideoList(html);
 
+            // 从SSR的videoList读取真实分页信息（页面自己渲染的分页数据）
+            int pageCount = page + 1, total = 0;
+            String plain = html.replace("\\\"", "\"");
+            Matcher pageMatcher = Pattern.compile(
+                    "\"videoList\":\\{\"totalCount\":(\\d+),\"pageNum\":\\d+,\"pageSize\":\\d+,\"totalPage\":(\\d+)")
+                    .matcher(plain);
+            if (pageMatcher.find()) {
+                total = Integer.parseInt(pageMatcher.group(1));
+                pageCount = Integer.parseInt(pageMatcher.group(2));
+            }
+
             JSONObject result = new JSONObject();
             result.put("page", page);
-            result.put("pagecount", page + 1);
-            result.put("limit", 24);
-            result.put("total", (page + 1) * 24);
+            result.put("pagecount", pageCount);
+            result.put("limit", 30);
+            result.put("total", total > 0 ? total : pageCount * 30);
             result.put("list", list);
             return result.toString();
         } catch (Exception e) {
@@ -184,7 +198,11 @@ public class Jpys extends Spider {
                 JSONObject data = resp.optJSONObject("data");
                 if (data != null) {
                     JSONObject resultObj = data.optJSONObject("result");
-                    if (resultObj == null) resultObj = data.optJSONObject("typeResult");
+                    if (resultObj == null || resultObj.optJSONArray("list") == null
+                            || resultObj.optJSONArray("list").length() == 0) {
+                        JSONObject typeResult = data.optJSONObject("typeResult");
+                        if (typeResult != null) resultObj = typeResult;
+                    }
                     if (resultObj != null) {
                         JSONArray items = resultObj.optJSONArray("list");
                         if (items != null) {
@@ -194,7 +212,9 @@ public class Jpys extends Spider {
                                 vod.put("vod_id", "/detail/" + item.optInt("vodId"));
                                 vod.put("vod_name", item.optString("vodName", ""));
                                 vod.put("vod_pic", item.optString("vodPic", ""));
-                                vod.put("vod_remarks", item.optString("vodVersion", ""));
+                                String remarks = item.optString("vodRemarks", "");
+                                if (remarks.isEmpty()) remarks = item.optString("vodVersion", "");
+                                vod.put("vod_remarks", remarks);
                                 list.put(vod);
                             }
                         }
@@ -248,11 +268,16 @@ public class Jpys extends Spider {
                         Matcher idMat = idPat.matcher(id);
                         if (idMat.find()) vodId = idMat.group(1);
                     }
+                    // 播放地址格式已变更: /vod/play/{vodId}/{sid}/{nid}（旧格式为 /vod/play/{vodId}/sid/{nid}）
+                    String sid = "1";
+                    Matcher sidMatcher = Pattern.compile("/vod/play/" + vodId + "/(\\d+)/").matcher(html);
+                    if (sidMatcher.find()) sid = sidMatcher.group(1);
                     for (int i = 0; i < episodeList.length(); i++) {
                         JSONObject ep = episodeList.getJSONObject(i);
-                        String epName = ep.optString("name", "第" + (i + 1) + "集");
+                        String epName = ep.optString("name", String.valueOf(i + 1));
+                        if (epName.matches("\\d+")) epName = "第" + epName + "集";
                         String nid = ep.optString("nid", "");
-                        String epUrl = "/vod/play/" + vodId + "/sid/" + nid;
+                        String epUrl = "/vod/play/" + vodId + "/" + sid + "/" + nid;
                         if (playUrl.length() > 0) playUrl.append("#");
                         playUrl.append(epName).append("$").append(epUrl);
                     }
@@ -261,15 +286,18 @@ public class Jpys extends Spider {
                 }
             } else {
                 // 降级: 从HTML解析
+                // 新版详情页标题/海报都在 .playInner 下的 img[alt] 上（旧版是 h1.title + .detail img）
                 Document doc = Jsoup.parse(html);
                 doc.setBaseUri(SITE_URL);
-                Element titleEl = doc.selectFirst("h1.title");
-                vod.put("vod_name", titleEl != null ? titleEl.text() : "");
-
-                // 从卡片提取图片
-                Element imgEl = doc.selectFirst(".detail__CardImg img, .detail img");
+                Element imgEl = doc.selectFirst(".playInner img[alt], img[alt]");
                 if (imgEl != null) {
-                    vod.put("vod_pic", imgEl.attr("src"));
+                    vod.put("vod_name", imgEl.attr("alt"));
+                    String pic = imgEl.attr("src");
+                    if (pic.isEmpty()) pic = imgEl.attr("data-src");
+                    vod.put("vod_pic", fixUrl(pic));
+                } else {
+                    Element titleEl = doc.selectFirst("h1.title, h1");
+                    vod.put("vod_name", titleEl != null ? titleEl.text() : "");
                 }
 
                 // 播放链接
@@ -304,9 +332,9 @@ public class Jpys extends Spider {
             JSONObject result = new JSONObject();
 
             // 从播放ID中提取vodId和nid
-            // id格式: /vod/play/146173/sid/1307714
+            // 旧格式: /vod/play/146173/sid/1307714，新格式: /vod/play/149064/1/1341138
             int vodId = 0, nid = 0;
-            Matcher m = Pattern.compile("/vod/play/(\\d+)/sid/(\\d+)").matcher(id);
+            Matcher m = Pattern.compile("/vod/play/(\\d+)/(?:[^/]+/)?(\\d+)").matcher(id);
             if (m.find()) {
                 vodId = Integer.parseInt(m.group(1));
                 nid = Integer.parseInt(m.group(2));
@@ -392,18 +420,16 @@ public class Jpys extends Spider {
                 if (data != null) {
                     JSONArray list = data.optJSONArray("list");
                     if (list != null && list.length() > 0) {
-                        // 优先蓝光(1080p)，其次高清(720p)，最后标清(480p)
-                        // API按清晰度从高到低返回，直接取第一个
-                        JSONObject best = list.getJSONObject(0);
-                        String playUrl = best.optString("url", "");
-                        if (!playUrl.isEmpty()) {
-                            return playUrl;
-                        }
-                        // 降级: 遍历找一个有URL的
+                        // API按清晰度从高到低返回（蓝光1080p / 高清720p / 标清480p）
+                        // 蓝光、高清带 needLogin=true，部分线路会返回403，这里按清晰度逐个探测可用直链
+                        String fallback = null;
                         for (int i = 0; i < list.length(); i++) {
                             String u = list.getJSONObject(i).optString("url", "");
-                            if (!u.isEmpty()) return u;
+                            if (u.isEmpty()) continue;
+                            if (fallback == null) fallback = u;
+                            if (isPlayable(u)) return u;
                         }
+                        return fallback;
                     }
                 }
             }
@@ -411,6 +437,25 @@ public class Jpys extends Spider {
             SpiderDebug.log(e);
         }
         return null;
+    }
+
+    /**
+     * 探测m3u8直链是否可用（带needLogin的线路可能返回403）
+     */
+    private boolean isPlayable(String url) {
+        try {
+            Connection.Response resp = Jsoup.connect(url)
+                    .userAgent(UA)
+                    .timeout(6000)
+                    .header("Referer", SITE_URL)
+                    .ignoreContentType(true)
+                    .ignoreHttpErrors(true)
+                    .maxBodySize(64 * 1024)
+                    .execute();
+            return resp.statusCode() < 400;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // ==================== 工具方法 ====================
@@ -422,17 +467,12 @@ public class Jpys extends Spider {
      */
     private JSONObject extractVodFromSSR(String html) {
         try {
-            // 找到包含vodName的__next_f数据块（正则需匹配转义引号\"）
-            Pattern pattern = Pattern.compile("self\\.__next_f\\.push\\(\\[1,\"((?:[^\"\\\\]|\\\\.)*)\"\\]\\)");
-            Matcher matcher = pattern.matcher(html);
-            while (matcher.find()) {
-                String data = matcher.group(1);
-                if (!data.contains("vodName")) continue;
+            // 找到包含vodName的__next_f数据块
+            for (String raw : nextDataChunks(html)) {
+                if (!raw.contains("vodName")) continue;
 
-                // 解码Unicode转义
-                data = decodeUnicode(data);
-                // 反转义引号
-                data = data.replace("\\\"", "\"").replace("\\\\", "\\");
+                // 解码Unicode转义 + 反转义引号
+                String data = decodeUnicode(raw).replace("\\\"", "\"").replace("\\\\", "\\");
 
                 // 找到playListData字段（包含当前影片数据）
                 int plIdx = data.indexOf("playListData");
@@ -448,12 +488,20 @@ public class Jpys extends Spider {
                 int objStart = afterPl.lastIndexOf("{", vodIdIdx);
                 if (objStart < 0) continue;
 
-                // 找到匹配的结束大括号
+                // 找到匹配的结束大括号（跳过字符串内的花括号，避免vodContent含{}时截断）
                 int braceCount = 0;
-                int objEnd = objStart;
+                int objEnd = afterPl.length();
+                boolean inString = false, escaped = false;
                 for (int i = objStart; i < afterPl.length(); i++) {
                     char c = afterPl.charAt(i);
-                    if (c == '{') braceCount++;
+                    if (inString) {
+                        if (escaped) escaped = false;
+                        else if (c == '\\') escaped = true;
+                        else if (c == '"') inString = false;
+                        continue;
+                    }
+                    if (c == '"') inString = true;
+                    else if (c == '{') braceCount++;
                     else if (c == '}') {
                         braceCount--;
                         if (braceCount == 0) {
@@ -542,8 +590,8 @@ public class Jpys extends Spider {
             if (ssrList.length() > 0) return ssrList;
 
             // 降级: 从DOM解析
-            // 网站使用 content-card 类的a标签包裹视频卡片
-            Elements cards = doc.select("a.content-card[href*=/detail/]");
+            // 新版卡片结构: div.card-item > a[href=/detail/xxx] > .title > .title-flex1 > .inline_title
+            Elements cards = doc.select(".card-item a[href*=/detail/]");
             if (cards.isEmpty()) {
                 // 尝试其他选择器
                 cards = doc.select("a[href*=/detail/]");
@@ -567,7 +615,7 @@ public class Jpys extends Spider {
                     vod.put("vod_pic", fixUrl(pic));
                 } else {
                     // 从文本获取标题
-                    Element titleEl = card.selectFirst(".flex1, .type1, .title");
+                    Element titleEl = card.selectFirst(".inline_title, .title-flex1, .title");
                     if (titleEl != null) {
                         vod.put("vod_name", titleEl.text());
                     } else {
@@ -577,10 +625,15 @@ public class Jpys extends Spider {
                     }
                 }
 
-                // 备注
-                Element scoreEl = card.selectFirst(".score");
-                if (scoreEl != null) {
-                    vod.put("vod_remarks", scoreEl.text());
+                // 备注: 优先集数进度 .episodes（如 (2/8)），其次评分 .score
+                Element epEl = card.selectFirst(".episodes");
+                if (epEl != null && !epEl.text().trim().isEmpty()) {
+                    vod.put("vod_remarks", epEl.text().trim());
+                } else {
+                    Element scoreEl = card.selectFirst(".score");
+                    if (scoreEl != null && !scoreEl.text().trim().isEmpty()) {
+                        vod.put("vod_remarks", scoreEl.text().trim() + "分");
+                    }
                 }
 
                 seen.put(href, vod);
@@ -599,15 +652,11 @@ public class Jpys extends Spider {
     private JSONArray parseVideoListFromSSR(String html) {
         JSONArray list = new JSONArray();
         try {
-            Pattern pattern = Pattern.compile("self\\.__next_f\\.push\\(\\[1,\"((?:[^\"\\\\]|\\\\.)*)\"\\]\\)");
-            Matcher matcher = pattern.matcher(html);
-            while (matcher.find()) {
-                String data = matcher.group(1);
-                if (!data.contains("vodName")) continue;
+            for (String raw : nextDataChunks(html)) {
+                if (!raw.contains("vodName")) continue;
 
                 // 解码
-                data = decodeUnicode(data);
-                data = data.replace("\\\"", "\"").replace("\\\\", "\\");
+                String data = decodeUnicode(raw).replace("\\\"", "\"").replace("\\\\", "\\");
 
                 // 提取所有vodId+vodName+vodPic组合
                 // 格式: "vodId":123,"typeId":...,"vodName":"名称",...,"vodPic":"url"
@@ -629,19 +678,19 @@ public class Jpys extends Spider {
                     vod.put("vod_name", vodName);
                     vod.put("vod_pic", vodPic);
 
-                    // 尝试提取评分和版本
-                    String chunk = data.substring(videoMatcher.start(), Math.min(data.length(), videoMatcher.end() + 200));
-                    Pattern scoreP = Pattern.compile("\"vodScore\"\\s*:\\s*([\\d.]+)");
-                    Matcher scoreM = scoreP.matcher(chunk);
+                    // 备注: vodRemarks(更新集数) > vodVersion(蓝光等) > 评分
+                    String chunk = data.substring(videoMatcher.start(), Math.min(data.length(), videoMatcher.end() + 400));
                     String remarks = "";
-                    if (scoreM.find() && !scoreM.group(1).equals("0")) {
-                        remarks = scoreM.group(1) + "分";
+                    Matcher remM = Pattern.compile("\"vodRemarks\"\\s*:\\s*\"([^\"]*)\"").matcher(chunk);
+                    if (remM.find()) remarks = remM.group(1).trim();
+                    if (remarks.isEmpty()) {
+                        Matcher verM = Pattern.compile("\"vodVersion\"\\s*:\\s*\"([^\"]*)\"").matcher(chunk);
+                        if (verM.find()) remarks = verM.group(1).trim();
                     }
-                    Pattern verP = Pattern.compile("\"vodVersion\"\\s*:\\s*\"([^\"]*)\"");
-                    Matcher verM = verP.matcher(chunk);
-                    if (verM.find() && !verM.group(1).isEmpty()) {
-                        if (remarks.isEmpty()) {
-                            remarks = verM.group(1);
+                    if (remarks.isEmpty()) {
+                        Matcher scoreM = Pattern.compile("\"vodScore\"\\s*:\\s*([\\d.]+)").matcher(chunk);
+                        if (scoreM.find() && !scoreM.group(1).equals("0")) {
+                            remarks = scoreM.group(1) + "分";
                         }
                     }
                     if (!remarks.isEmpty()) {
@@ -878,6 +927,42 @@ public class Jpys extends Spider {
         }
         matcher.appendTail(sb);
         return sb.toString();
+    }
+
+    /**
+     * 提取 self.__next_f.push([1,"..."]) 中的字符串内容
+     * 新版页面单个数据块可达上百KB，用正则匹配 (?:[^"\\]|\\.)* 会因递归过深抛StackOverflowError，
+     * 这里改为线性扫描。
+     */
+    private List<String> nextDataChunks(String html) {
+        List<String> chunks = new ArrayList<>();
+        String marker = "self.__next_f.push([1,\"";
+        int from = 0;
+        while (true) {
+            int start = html.indexOf(marker, from);
+            if (start < 0) break;
+            int p = start + marker.length();
+            StringBuilder sb = new StringBuilder();
+            boolean closed = false;
+            while (p < html.length()) {
+                char c = html.charAt(p);
+                if (c == '\\') {
+                    // 转义序列整体保留，交由后续反转义处理
+                    if (p + 1 < html.length()) sb.append(c).append(html.charAt(p + 1));
+                    p += 2;
+                    continue;
+                }
+                if (c == '"') {
+                    closed = true;
+                    break;
+                }
+                sb.append(c);
+                p++;
+            }
+            if (closed) chunks.add(sb.toString());
+            from = p + 1;
+        }
+        return chunks;
     }
 
     @Override
