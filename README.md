@@ -161,33 +161,6 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
     },
 
     {
-      "key": "XuanFeng",
-      "name": "旋风影视",
-      "type": 3,
-      "api": "csp_XuanFeng",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
-      "key": "NCat",
-      "name": "网飞猫影视",
-      "type": 3,
-      "api": "csp_NCat",
-      "searchable": 1,
-      "filterable": 1
-    },
-    {
-      "key": "ChangZhang",
-      "name": "厂长影视",
-      "type": 3,
-      "api": "csp_ChangZhang",
-      "searchable": "1",
-      "filterable": "0",
-      "changeable": 0,
-      "ext": "https://www.czzy.site/"
-    },
-    {
       "key": "Zxzj",
       "name": "在线之家",
       "type": 3,
@@ -198,14 +171,6 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "ext": {}
     },
     {
-      "key": "TvDy",
-      "name": "电影天堂影视",
-      "type": 3,
-      "api": "csp_TvDy",
-      "searchable": 1,
-      "filterable": 1
-    },
-    {
       "key": "W55Movie",
       "name": "555电影",
       "type": 3,
@@ -213,32 +178,6 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "searchable": 0,
       "filterable": 1,
       "ext": "https://w55xy.com/"
-    },
-    {
-      "key": "DaGongRen",
-      "name": "打工人电影",
-      "type": 3,
-      "api": "csp_DaGongRen",
-      "searchable": 1,
-      "filterable": 1
-    },
-    {
-      "key": "HkTv",
-      "name": "TVB云播影视",
-      "type": 3,
-      "api": "csp_HkTv",
-      "searchable": 0,
-      "filterable": 1,
-      "ext": "http://www.hktvyb.vip/"
-    },
-    {
-      "key": "NGkt",
-      "name": "瓜瓜",
-      "type": 3,
-      "api": "csp_NG",
-      "searchable": 1,
-      "filterable": 0,
-      "ext": {}
     },
     {
       "key": "JustLive",
@@ -266,48 +205,12 @@ jsSpider 参考 https://github.com/jadehh/TVSpider
       "ext": "{\"box\": \"TVBox\", \"danmu\": false}"
     },
     {
-      "key": "Libvio",
-      "name": "立播影视",
-      "type": 3,
-      "api": "csp_Libvio",
-      "searchable": 1,
-      "filterable": 0,
-      "ext": "{        \"site\": \"https://www.libvio.app\"      }"
-    },
-    {
-      "key": "Ddrk",
-      "name": "低端影视",
-      "type": 3,
-      "api": "csp_Ddrk",
-      "searchable": 1,
-      "filterable": 0,
-      "ext": " {\"site\":\"https://ddys.info/\"}"
-    },
-    {
       "key": "Ysj",
       "name": "异世界动漫(不稳定)",
       "type": 3,
       "api": "csp_Ysj",
       "searchable": 1,
       "filterable": 1
-    },
-    {
-      "key": "QxiTv",
-      "name": "七喜影视",
-      "type": 3,
-      "api": "csp_QxiTv",
-      "searchable": 1,
-      "changeable": 0,
-      "ext": {}
-    },
-    {
-      "key": "glod",
-      "name": "金牌 | 影视",
-      "type": 3,
-      "api": "csp_Glod",
-      "searchable": 1,
-      "changeable": 0,
-      "ext": {}
     },
     {
       "key": "YunPanBa",
