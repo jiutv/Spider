@@ -221,15 +221,17 @@ public class W55Movie extends Spider {
         String target = searchUrl.concat(URLEncoder.encode(key)).concat("-------------.html");
         Document doc = Jsoup.parse(OkHttp.string(target, getHeaders()));
 
-        // 搜索结果也是 module-poster-item
-        for (Element element : doc.select("a.module-poster-item")) {
+        // 搜索结果卡片: div.module-card-item > a.module-card-item-poster + .module-card-item-title
+        for (Element element : doc.select("div.module-card-item")) {
             try {
-                String pic = element.select("img").attr("data-original");
-                String url = element.attr("href");
-                String name = element.attr("title");
-                if (name.isEmpty()) {
-                    name = element.select(".module-poster-item-title").text();
-                }
+                Element a = element.selectFirst("a[href*=/voddetail/]");
+                if (a == null) continue;
+                String url = a.attr("href");
+                Element img = element.selectFirst("img");
+                String pic = img != null ? img.attr("data-original") : "";
+                if (pic.isEmpty() && img != null) pic = img.attr("src");
+                String name = element.select(".module-card-item-title").text().trim();
+                if (name.isEmpty() && img != null) name = img.attr("alt");
                 String remark = element.select(".module-item-note").text();
 
                 if (!pic.startsWith("http")) {

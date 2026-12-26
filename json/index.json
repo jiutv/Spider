@@ -67,15 +67,6 @@
       "ext": "{\"site\": [\"https://wogg.xxooo.cf/\"]}"
     },
     {
-      "key": "SeedHub",
-      "name": "SeedHub",
-      "type": 3,
-      "api": "csp_SeedHub",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
       "key": "YunZhenXiang",
       "name": "云帧享|秒播",
       "type": 3,
@@ -249,42 +240,6 @@
       "ext": {}
     },
     {
-      "key": "ReBoYingShi",
-      "name": "热播影视4k",
-      "type": 3,
-      "api": "csp_ReBoYingShi",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
-      "key": "XuanFeng",
-      "name": "旋风影视",
-      "type": 3,
-      "api": "csp_XuanFeng",
-      "searchable": 1,
-      "changeable": 1,
-      "ext": {}
-    },
-    {
-      "key": "NCat",
-      "name": "网飞猫影视",
-      "type": 3,
-      "api": "csp_NCat",
-      "searchable": 1,
-      "filterable": 1
-    },
-    {
-      "key": "ChangZhang",
-      "name": "厂长影视",
-      "type": 3,
-      "api": "csp_ChangZhang",
-      "searchable": "1",
-      "filterable": "0",
-      "changeable": 0,
-      "ext": "https://www.czzy.site/"
-    },
-    {
       "key": "Zxzj",
       "name": "在线之家",
       "type": 3,
@@ -295,47 +250,21 @@
       "ext": {}
     },
     {
-      "key": "TvDy",
-      "name": "电影天堂影视",
-      "type": 3,
-      "api": "csp_TvDy",
-      "searchable": 1,
-      "filterable": 1
-    },
-    {
       "key": "W55Movie",
       "name": "555电影",
       "type": 3,
       "api": "csp_W55Movie",
-      "searchable": 0,
-      "filterable": 1,
-      "ext": "https://w55xy.com/"
-    },
-    {
-      "key": "DaGongRen",
-      "name": "打工人电影",
-      "type": 3,
-      "api": "csp_DaGongRen",
       "searchable": 1,
-      "filterable": 1
-    },
-    {
-      "key": "HkTv",
-      "name": "TVB云播影视",
-      "type": 3,
-      "api": "csp_HkTv",
-      "searchable": 0,
       "filterable": 1,
-      "ext": "http://www.hktvyb.vip/"
+      "ext": "https://www.555dy7.com/"
     },
     {
-      "key": "NGkt",
-      "name": "瓜瓜",
+      "key": "Jpys",
+      "name": "金牌影院",
       "type": 3,
-      "api": "csp_NG",
+      "api": "csp_Jpys",
       "searchable": 1,
-      "filterable": 0,
-      "ext": {}
+      "filterable": 0
     },
     {
       "key": "JustLive",
@@ -363,48 +292,12 @@
       "ext": "{\"box\": \"TVBox\", \"danmu\": false}"
     },
     {
-      "key": "Libvio",
-      "name": "立播影视",
-      "type": 3,
-      "api": "csp_Libvio",
-      "searchable": 1,
-      "filterable": 0,
-      "ext": "{        \"site\": \"https://www.libvio.app\"      }"
-    },
-    {
-      "key": "Ddrk",
-      "name": "低端影视",
-      "type": 3,
-      "api": "csp_Ddrk",
-      "searchable": 1,
-      "filterable": 0,
-      "ext": " {\"site\":\"https://ddys.info/\"}"
-    },
-    {
       "key": "Ysj",
       "name": "异世界动漫(不稳定)",
       "type": 3,
       "api": "csp_Ysj",
       "searchable": 1,
       "filterable": 1
-    },
-    {
-      "key": "QxiTv",
-      "name": "七喜影视",
-      "type": 3,
-      "api": "csp_QxiTv",
-      "searchable": 1,
-      "changeable": 0,
-      "ext": {}
-    },
-    {
-      "key": "glod",
-      "name": "金牌 | 影视",
-      "type": 3,
-      "api": "csp_Glod",
-      "searchable": 1,
-      "changeable": 0,
-      "ext": {}
     },
     {
       "key": "YunPanBa",
@@ -523,6 +416,70 @@
       "api": "https://360zy.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "HuHang",
+      "name": "护航影院",
+      "type": 3,
+      "api": "csp_HuHang",
+      "searchable": 1,
+      "filterable": 1
+    },
+    {
+      "key": "Dm84",
+      "name": "动漫巴士",
+      "type": 3,
+      "api": "csp_Dm84",
+      "searchable": 1,
+      "filterable": 1
+    },
+    {
+      "key": "Dongpian",
+      "name": "东片",
+      "type": 3,
+      "api": "csp_Dongpian",
+      "searchable": 1,
+      "filterable": 1
+    },
+    {
+      "key": "ShortWeiguan",
+      "name": "微短剧",
+      "type": 3,
+      "api": "csp_ShortWeiguan",
+      "searchable": 1,
+      "filterable": 1
+    },
+    {
+      "key": "ShortHema",
+      "name": "河马短剧",
+      "type": 3,
+      "api": "csp_ShortHema",
+      "searchable": 1,
+      "filterable": 1
+    },
+    {
+      "key": "ShortQimao",
+      "name": "七猫短剧",
+      "type": 3,
+      "api": "csp_ShortQimao",
+      "searchable": 1,
+      "filterable": 1
+    },
+    {
+      "key": "ShortHaokan",
+      "name": "好看短剧",
+      "type": 3,
+      "api": "csp_ShortHaokan",
+      "searchable": 0,
+      "filterable": 1
+    },
+    {
+      "key": "AppXY",
+      "name": "星芽短剧",
+      "type": 3,
+      "api": "csp_AppXY",
+      "searchable": 1,
       "filterable": 1
     }
 

@@ -27,7 +27,7 @@ import java.util.Map;
  */
 public class Dm84 extends Spider {
 
-    private static final String siteUrl = "https://dm84.tv";
+    private static final String siteUrl = "https://dm84.top";
 
     private HashMap<String, String> getHeaders() {
         HashMap<String, String> headers = new HashMap<>();

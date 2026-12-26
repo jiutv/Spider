@@ -243,7 +243,7 @@ public class Xb6v extends Cloud {
 
    @Override
 public String searchContent(String key, boolean quick, String pg) throws Exception {
-    String searchUrl = siteUrl + "/e/search/11index.php";
+    String searchUrl = siteUrl + "/e/search/so.php";
     if ("1".equals(pg)) {
         nextSearchUrlPrefix = null;
         nextSearchUrlSuffix = null;
@@ -277,7 +277,7 @@ public String searchContent(String key, boolean quick, String pg) throws Excepti
         }
         String searchId = m.group(1);
         // ✅固定为正确的带index.php的前缀，与网站真实链接保持一致
-        nextSearchUrlPrefix = siteUrl + "/e/search/result/index.php?page=";
+        nextSearchUrlPrefix = siteUrl + "/e/search/result/?page=";
         nextSearchUrlSuffix = "&searchid=" + searchId;
         return Result.string(parseVodListFromDoc(html));
     } else {

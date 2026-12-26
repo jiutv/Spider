@@ -417,7 +417,7 @@ public class HuHang extends Spider {
     // =====================================================================
     @Override
     public String searchContent(String keyword, boolean quick) throws Exception {
-        String url = baseUrl + "/index.php?m=search&searchword="
+        String url = baseUrl + "/search.php?searchword="
                 + java.net.URLEncoder.encode(keyword, "UTF-8");
         String html = fetch(url);
         ArrayList<Vod> list = parseVodList(html);
@@ -433,7 +433,7 @@ public class HuHang extends Spider {
         ArrayList<Vod> list = new ArrayList<>();
         if (TextUtils.isEmpty(html)) return list;
         Pattern p = Pattern.compile(
-                "<li[^>]*class=\"[^\"]*fed-list-item[^\"]*\"[^>]*>(.*?)</li>",
+                "<li[^>]*class=\"[^\"]*(?:fed-list-item|vodlist_item)[^\"]*\"[^>]*>(.*?)</li>",
                 Pattern.DOTALL
         );
         Matcher m = p.matcher(html);
@@ -451,6 +451,13 @@ public class HuHang extends Spider {
                 // 标题 - 从 fed-list-title 提取
                 String title = matchGroup(item, "class=\"[^\"]*fed-list-title[^\"]*\"[^>]*>([^<]+)</a>", 1);
                 if (TextUtils.isEmpty(title)) {
+                    // 新版搜索页: <p class="vodlist_title"><a href="..." title="庆余年">庆余年</a>
+                    title = matchGroup(item, "class=\"vodlist_title\"[^>]*>\\s*<a[^>]*>([^<]+)", 1);
+                }
+                if (TextUtils.isEmpty(title)) {
+                    title = matchGroup(item, "href=\"/huhzc/\\d+\\.html\"[^>]*title=\"([^\"]+)\"", 1);
+                }
+                if (TextUtils.isEmpty(title)) {
                     ArrayList<String> allTexts = new ArrayList<>();
                     Pattern ap = Pattern.compile("<a[^>]*>([^<]+)</a>");
                     Matcher am = ap.matcher(item);
@@ -466,6 +473,7 @@ public class HuHang extends Spider {
                 title = title.trim();
                 // 备注/状态
                 String remark = matchGroup(item, "class=\"[^\"]*fed-list-remarks[^\"]*\"[^>]*>([^<]+)<", 1);
+                if (TextUtils.isEmpty(remark)) remark = matchGroup(item, "class=\"pic_text[^\"]*\"[^>]*>([^<]+)<", 1);
                 if (TextUtils.isEmpty(remark)) remark = "";
                 Vod vod = new Vod(idMatch, title, pic, remark.trim());
                 list.add(vod);

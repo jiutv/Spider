@@ -72,9 +72,10 @@ public class AppXY extends Spider {
             }
             long timestamp = System.currentTimeMillis();
             JSONObject loginBody = new JSONObject();
-            loginBody.put("device", "2a50580e69d38388c94c93605241fb306");
+            String device = java.util.UUID.randomUUID().toString().replace("-", "");
+            loginBody.put("device", device);
             loginBody.put("package_name", "com.jz.xydj");
-            loginBody.put("android_id", "ec1280db12795506");
+            loginBody.put("android_id", device.substring(0, 16));
             loginBody.put("install_first_open", true);
             loginBody.put("first_install_time", timestamp);
             loginBody.put("last_update_time", timestamp);
