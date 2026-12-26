@@ -1,5 +1,5 @@
 {
-  "spider": "https://android.lushunming.qzz.io/jar/custom_spider.jar;md5;53703024512dff2c756c81a9e46545fd",
+  "spider": "https://raw.githubusercontent.com/jiutv/Spider/multiThread/jar/custom_spider.jar;md5;53703024512dff2c756c81a9e46545fd",
   "lives": [
     {
       "name": "电视直播",
