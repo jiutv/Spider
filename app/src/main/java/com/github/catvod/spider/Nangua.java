@@ -242,7 +242,7 @@ public class Nangua extends Spider {
     }
 
     // ==================== 工具方法 ====================
-    private JSONArray parseList(JSONArray items) {
+    private JSONArray parseList(JSONArray items) throws Exception {
         JSONArray list = new JSONArray();
         if (items == null) return list;
         for (int i = 0; i < items.length(); i++) {
@@ -251,7 +251,7 @@ public class Nangua extends Spider {
         return list;
     }
 
-    private JSONObject vodFromItem(JSONObject item) {
+    private JSONObject vodFromItem(JSONObject item) throws Exception {
         JSONObject vod = new JSONObject();
         vod.put("vod_id", item.optString("id"));
         vod.put("vod_name", item.optString("title"));
@@ -262,7 +262,7 @@ public class Nangua extends Spider {
         return vod;
     }
 
-    private JSONObject buildFilters() {
+    private JSONObject buildFilters() throws Exception {
         JSONObject filters = new JSONObject();
         JSONObject types;
         try {

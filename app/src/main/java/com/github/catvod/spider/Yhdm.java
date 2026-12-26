@@ -261,7 +261,7 @@ public class Yhdm extends Spider {
     /**
      * 解析最新更新/首页卡片: <li><a href="/vod-play/{id}/ep{n}.html"><img/><span class="ep_name">
      */
-    private void collectCardItems(Document doc, Map<String, JSONObject> out) {
+    private void collectCardItems(Document doc, Map<String, JSONObject> out) throws Exception {
         for (Element li : doc.select("li")) {
             Element a = li.selectFirst("a[href^=/vod-play/]");
             if (a == null) continue;
@@ -288,7 +288,7 @@ public class Yhdm extends Spider {
     /**
      * 解析列表条目: <li><a href="/vod/{id}.html"><img/><h6>标题</h6><div class="small">类型</div>
      */
-    private void collectListItems(Document doc, Map<String, JSONObject> out) {
+    private void collectListItems(Document doc, Map<String, JSONObject> out) throws Exception {
         for (Element li : doc.select("ul.list-unstyled > li")) {
             Element a = li.selectFirst("a[href^=/vod/]");
             if (a == null) continue;
