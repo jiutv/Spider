@@ -3,6 +3,12 @@ name: Spider Jar Gen CI
 on:
   push:
     branches: [ "multiThread" ]
+    paths:
+      - 'app/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle/**'
+      - '.github/workflows/genJar.yml'
   workflow_dispatch:
 
 concurrency:
