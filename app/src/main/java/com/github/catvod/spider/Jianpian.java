@@ -46,7 +46,7 @@ public class Jianpian extends Spider {
     private static final String API = "https://h5.jianpian.tv";
     private static final String UA = "jianpian-android/101 (Android 12; Pixel 6)";
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
-    private static final MediaType CRYPTO_TYPE = MediaType.parse("application/vnd.jp.encrypted+json");
+    private static final String CRYPTO_CONTENT_TYPE = "application/vnd.jp.encrypted+json";
 
     /** 分类：接口用 kind 值 */
     private static final String[][] KINDS = {
@@ -187,7 +187,7 @@ public class Jianpian extends Spider {
             // 签名：method/target/ts/nonce/bodyHash
             String signText = "POST\n" + path + "\n" + ts + "\n" + nonceB64 + "\n" + hex(sha256(utf8(envelopeText)));
             Request request = builder(path)
-                    .header("Content-Type", CRYPTO_TYPE.getMediaType())
+                    .header("Content-Type", CRYPTO_CONTENT_TYPE)
                     .header("X-Device-ID", DEVICE_ID)
                     .header("X-JP-Runtime-Authorization", "Bearer " + CREDENTIAL)
                     .header("X-JP-Crypto-Version", "1")
