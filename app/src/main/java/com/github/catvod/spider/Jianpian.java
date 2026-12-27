@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -232,22 +233,27 @@ public class Jianpian extends Spider {
         return list;
     }
 
-    /** 目录：kind 为空取混合流；page>1 依赖上一页的 next_cursor */
-    private JSONObject catalog(String kind, int page) {
-        String key = (kind == null ? "" : kind) + ":" + page;
-        StringBuilder path = new StringBuilder("/api/v1/catalog/works?limit=30");
+    /** 目录：kind 为空取混合流；page>1 依赖上一页的 next_cursor；sort 可选 score/latest */
+    private JSONObject catalog(String kind, int page, String sort) {
+        String scope = (kind == null ? "" : kind) + ":" + (sort == null ? "" : sort);
+        StringBuilder path = new StringBuilder("/api/v1/catalog/works?limit=20");
         if (!TextUtils.isEmpty(kind)) path.append("&kind=").append(kind);
+        if (!TextUtils.isEmpty(sort)) path.append("&sort=").append(sort);
         if (page > 1) {
-            String cursor = CURSOR.get((kind == null ? "" : kind) + ":" + (page - 1));
+            String cursor = CURSOR.get(scope + ":" + (page - 1));
             if (TextUtils.isEmpty(cursor)) return null; // 已到末页
             path.append("&cursor=").append(cursor);
         }
         JSONObject data = get(path.toString());
         if (data != null) {
             String next = data.optString("next_cursor");
-            if (!TextUtils.isEmpty(next) && !"null".equals(next)) CURSOR.put(key, next);
+            if (!TextUtils.isEmpty(next) && !"null".equals(next)) CURSOR.put(scope + ":" + page, next);
         }
         return data;
+    }
+
+    private JSONObject catalog(String kind, int page) {
+        return catalog(kind, page, null);
     }
 
     // ------------------------------------------------------------------ Spider 接口
@@ -261,10 +267,20 @@ public class Jianpian extends Spider {
     public String homeContent(boolean filter) {
         ArrayList<Class> classes = new ArrayList<>();
         for (String[] kind : KINDS) classes.add(new Class(kind[0], kind[1]));
-        ArrayList<Vod> list = new ArrayList<>();
-        JSONObject data = catalog("", 1);
-        if (data != null) list.addAll(parseItems(data.optJSONArray("items")));
-        return Result.string(classes, list);
+        // 服务端每页固定 20 条（limit 无效），首页把高分流和几个主分类拼起来，避免只有 20 部
+        LinkedHashMap<String, Vod> merged = new LinkedHashMap<>();
+        collect(merged, catalog("", 1, "score"));
+        for (String kind : new String[]{"movie", "series", "anime", "variety"}) {
+            collect(merged, catalog(kind, 1, null));
+        }
+        return Result.string(classes, new ArrayList<>(merged.values()));
+    }
+
+    private void collect(LinkedHashMap<String, Vod> target, JSONObject data) {
+        if (data == null) return;
+        for (Vod vod : parseItems(data.optJSONArray("items"))) {
+            if (!target.containsKey(vod.getVodId())) target.put(vod.getVodId(), vod);
+        }
     }
 
     @Override
@@ -277,12 +293,16 @@ public class Jianpian extends Spider {
         }
         if (page < 1) page = 1;
         String kind = tid == null ? "" : tid;
-        if (extend != null && !TextUtils.isEmpty(extend.get("kind"))) kind = extend.get("kind");
-        JSONObject data = catalog(kind, page);
+        String sort = null;
+        if (extend != null) {
+            if (!TextUtils.isEmpty(extend.get("kind"))) kind = extend.get("kind");
+            if (!TextUtils.isEmpty(extend.get("sort"))) sort = extend.get("sort");
+        }
+        JSONObject data = catalog(kind, page, sort);
         List<Vod> list = data == null ? new ArrayList<>() : parseItems(data.optJSONArray("items"));
         boolean hasNext = data != null && !TextUtils.isEmpty(data.optString("next_cursor"))
                 && !"null".equals(data.optString("next_cursor"));
-        return Result.string(page, hasNext ? page + 1 : page, 30, 0, list);
+        return Result.string(page, hasNext ? page + 1 : page, 20, 0, list);
     }
 
     @Override
