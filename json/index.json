@@ -280,6 +280,9 @@
       "searchable": 1,
       "filterable": 1
     },
+     {"key": "呦呦DJ","name": "🎤呦呦┃DJ嗨曲", "type": 3, "api": "csp_Djuu", "style": { "type": "list" }, "filterable": 1 },
+ {"key": "kugou","name": "🎵酷狗┃聆听音乐","type": 3,"api": "csp_KuGou", "searchable": 1, "quickSearch": 0, "filterable": 1},
+ {"key": "酷酷", "name": "🎵酷酷┃聆听音乐","type": 3, "api": "csp_KuKuMusic", "searchable": 1, "quickSearch": 1, "filterable": 0, "changeable": 0, "style": { "type": "oval", "ratio": 1 } },
      {
       "key": "Introduce",
       "name": "Cookie设置",
