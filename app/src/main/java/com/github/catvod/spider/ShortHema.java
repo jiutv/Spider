@@ -269,13 +269,121 @@ public class ShortHema extends Spider {
         return array;
     }
 
+    private static final String[] HOT_GENRES = {"精选", "古装", "言情", "强者回归", "伦理", "后悔流", "修仙", "年代", "悬疑", "奇幻"};
+
+    private static final java.util.Map<String, Object[]> CACHE = new HashMap<>();
+
+    @SuppressWarnings("unchecked")
+    private static ArrayList<JSONObject> cacheGet(String key, long ttlMs) {
+        synchronized (CACHE) {
+            Object[] value = CACHE.get(key);
+            if (value != null && System.currentTimeMillis() - (Long) value[0] < ttlMs) {
+                return new ArrayList<>((ArrayList<JSONObject>) value[1]);
+            }
+        }
+        return null;
+    }
+
+    private static void cachePut(String key, ArrayList<JSONObject> list) {
+        synchronized (CACHE) {
+            CACHE.put(key, new Object[]{System.currentTimeMillis(), new ArrayList<>(list)});
+        }
+    }
+
+    private static int merge(ArrayList<JSONObject> source, java.util.HashSet<String> seen, ArrayList<JSONObject> out) {
+        int added = 0;
+        for (JSONObject item : source) {
+            String bookId = item.optString("vod_id");
+            if (TextUtils.isEmpty(bookId) || !seen.add(bookId)) {
+                continue;
+            }
+            out.add(item);
+            added++;
+        }
+        return added;
+    }
+
+    private static ArrayList<JSONObject> searchByKeyword(String keyword) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("keyword", keyword);
+        body.put("page", 1);
+        body.put("size", 15);
+        body.put("hotWordType", 2);
+        JSONObject root = portalRequest("/free-video-portal/portal/1803", body, false);
+        JSONArray items = root.optJSONArray("searchVos");
+        if (items == null) {
+            items = root.optJSONArray("content");
+        }
+        return parseVideoList(items);
+    }
+
+    /**
+     * 汇总一个分类能拿到的全部影片：
+     * 1) 推荐流按游标翻到底（服务端每页会重复，去重后约 45 部）
+     * 2) 热播组额外用各题材关键词走搜索接口（每个题材约 15 部，题材之间基本不重复）
+     */
+    private ArrayList<JSONObject> buildAll(int groupId, int classId) throws Exception {
+        ArrayList<JSONObject> out = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        String pageFlag = "";
+        for (int i = 0; i < 6; i++) {
+            JSONObject body = new JSONObject();
+            body.put("recSwitch", true);
+            body.put("pageFlag", pageFlag);
+            body.put("theaterSubscriptSwitch", true);
+            body.put("channelType", 1);
+            if (groupId > 0) {
+                body.put("channelGroupId", groupId);
+            }
+            if (classId > 0) {
+                body.put("channelId", classId);
+            }
+            JSONObject root = portalRequest("/free-video-portal/portal/1125", body, false);
+            int added = merge(collectList(root), seen, out);
+            String next = root.optString("pageFlag");
+            if (added == 0 || TextUtils.isEmpty(next)) {
+                break;
+            }
+            pageFlag = next;
+        }
+
+        if (groupId == 156) {
+            if (classId > 0) {
+                String genre = genreName(classId);
+                if (!TextUtils.isEmpty(genre)) {
+                    merge(searchByKeyword(genre), seen, out);
+                }
+            } else {
+                for (String genre : HOT_GENRES) {
+                    merge(searchByKeyword(genre), seen, out);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String genreName(int classId) {
+        switch (classId) {
+            case 945: return "精选";
+            case 946: return "古装";
+            case 949: return "言情";
+            case 951: return "强者回归";
+            case 948: return "伦理";
+            case 952: return "后悔流";
+            case 954: return "修仙";
+            case 957: return "年代";
+            case 958: return "悬疑";
+            case 956: return "奇幻";
+            default: return "";
+        }
+    }
+
     public String categoryContent(String str, String str2, boolean z, HashMap<String, String> map) throws Exception {
         int groupId = Integer.parseInt(str);
         int classId = 0;
         if (map != null && map.containsKey("class")) {
             String value = map.get("class");
             if (!TextUtils.isEmpty(value)) {
-                // 兼容旧配置 "945@古装" 与新的纯 id
                 String id = value.contains("@") ? value.split("@")[0] : value;
                 try {
                     classId = Integer.parseInt(id.trim());
@@ -292,49 +400,27 @@ public class ShortHema extends Spider {
             page = 1;
         }
 
-        // pageFlag 是游标：首页传空串，之后用上一页返回的 pageFlag 取下一页
-        String pageFlag = "";
-        ArrayList<JSONObject> list = new ArrayList<>();
-        java.util.HashSet<String> seen = new java.util.HashSet<>();
-        boolean hasMore = true;
-        for (int i = 0; i < page && hasMore; i++) {
-            JSONObject body = new JSONObject();
-            body.put("recSwitch", true);
-            body.put("pageFlag", pageFlag);
-            body.put("theaterSubscriptSwitch", true);
-            body.put("channelGroupId", groupId);
-            // channelType 必须带上，否则服务端会忽略 channelId，各频道返回同一份推荐
-            body.put("channelType", 1);
-            if (classId > 0) {
-                body.put("channelId", classId);
-            }
+        String key = "cate:" + groupId + ":" + classId;
+        ArrayList<JSONObject> all = cacheGet(key, 10 * 60 * 1000L);
+        if (all == null) {
+            all = buildAll(groupId, classId);
+            cachePut(key, all);
+        }
 
-            JSONObject root = portalRequest("/free-video-portal/portal/1125", body, false);
-            ArrayList<JSONObject> current = collectList(root);
-            int newCount = 0;
-            for (JSONObject item : current) {
-                String bookId = item.optString("vod_id");
-                if (TextUtils.isEmpty(bookId) || !seen.add(bookId)) {
-                    continue;
-                }
-                newCount++;
-                if (i == page - 1) {
-                    list.add(item);
-                }
-            }
-            // 服务端库很小，翻到后面会整页重复：没有新内容就停止分页
-            String next = root.optString("pageFlag");
-            hasMore = newCount > 0 && root.optBoolean("hasMore", !TextUtils.isEmpty(next))
-                    && !TextUtils.isEmpty(next);
-            pageFlag = next;
+        int limit = 30;
+        int pageCount = Math.max(1, (all.size() + limit - 1) / limit);
+        JSONArray list = new JSONArray();
+        int start = (page - 1) * limit;
+        for (int i = start; i < Math.min(all.size(), start + limit); i++) {
+            list.put(all.get(i));
         }
 
         JSONObject result = new JSONObject();
         result.put("page", page);
-        result.put("pagecount", hasMore ? page + 1 : page);
-        result.put("limit", 18);
-        result.put("total", (page + (hasMore ? 1 : 0)) * 18);
-        result.put("list", new JSONArray(list));
+        result.put("pagecount", pageCount);
+        result.put("limit", limit);
+        result.put("total", all.size());
+        result.put("list", list);
         return result.toString();
     }
 
@@ -439,7 +525,14 @@ public class ShortHema extends Spider {
         if (z && filters.length() > 0) {
             result.put("filters", filters);
         }
-        result.put("list", new JSONArray(collectList(root)));
+
+        String key = "cate:0:0";
+        ArrayList<JSONObject> all = cacheGet(key, 10 * 60 * 1000L);
+        if (all == null) {
+            all = buildAll(0, 0);
+            cachePut(key, all);
+        }
+        result.put("list", new JSONArray(all));
         return result.toString();
     }
 
