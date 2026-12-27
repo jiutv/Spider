@@ -5,13 +5,7 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.util.Base64;
 import com.github.catvod.crawler.Spider;
-import com.github.catvod.net.OkHttp;
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.InetAddress;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,6 +15,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Dns;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -31,82 +34,77 @@ public class ShortWeiguan extends Spider {
     private String deviceFirm = "";
     private String clientInfo = "";
 
-    private static String httpGet(String url, Map<String, String> headers) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(15000);
-        connection.setRequestMethod("GET");
-        if (headers != null) {
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                if (entry.getKey() != null && entry.getValue() != null) {
-                    connection.setRequestProperty(entry.getKey(), entry.getValue());
-                }
-            }
+    /** 该域名在国内常被 DNS 污染/劫持，系统解析失败或给内网地址时改用已知节点直连（SNI 仍为原域名） */
+    private static final String[] FALLBACK_IPS = {"220.181.106.14", "220.181.52.24", "202.69.4.46", "202.69.4.45"};
+    private static volatile boolean useFallbackIp = false;
+    private static OkHttpClient client;
+
+    private static synchronized OkHttpClient client() {
+        if (client == null) {
+            client = new OkHttpClient.Builder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .dns(new Dns() {
+                        @Override
+                        public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+                            List<InetAddress> result = new ArrayList<>();
+                            if (!useFallbackIp) {
+                                try {
+                                    for (InetAddress address : Dns.SYSTEM.lookup(hostname)) {
+                                        if (!address.isLoopbackAddress() && !address.isSiteLocalAddress()) {
+                                            result.add(address);
+                                        }
+                                    }
+                                } catch (Exception ignored) {
+                                }
+                            }
+                            if (result.isEmpty()) {
+                                for (String ip : FALLBACK_IPS) {
+                                    try {
+                                        result.add(InetAddress.getByName(ip));
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                            }
+                            if (result.isEmpty()) throw new UnknownHostException(hostname);
+                            return result;
+                        }
+                    })
+                    .build();
         }
-        InputStream stream = connection.getResponseCode() >= 200 && connection.getResponseCode() < 300
-                ? connection.getInputStream()
-                : connection.getErrorStream();
-        if (stream == null) {
-            return "";
-        }
-        StringBuilder response = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                response.append(line);
-            }
-        }
-        return response.toString();
+        return client;
     }
 
-    private static String httpPostJson(String url, JSONObject body, Map<String, String> headers) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(15000);
-        connection.setRequestMethod("POST");
-        connection.setDoOutput(true);
-        connection.setDoInput(true);
-        // 服务端 Spring @RequestBody，缺少该头会直接 415，导致分类/搜索全空
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        if (headers != null) {
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                if (entry.getKey() != null && entry.getValue() != null) {
-                    connection.setRequestProperty(entry.getKey(), entry.getValue());
-                }
-            }
+    private static String execute(Request request) {
+        try (Response response = client().newCall(request).execute()) {
+            lastHttpCode = response.code();
+            lastRaw = response.body() == null ? "" : response.body().string();
+        } catch (Exception e) {
+            // 连不上时标记走 IP 直连，下一次重试生效
+            useFallbackIp = true;
+            lastHttpCode = 0;
+            lastRaw = String.valueOf(e.getMessage());
+            return "";
         }
-        if (body != null) {
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            connection.setRequestProperty("Content-Length", String.valueOf(bytes.length));
-            try (OutputStream outputStream = connection.getOutputStream()) {
-                outputStream.write(bytes);
-            }
-        }
-        int code = connection.getResponseCode();
-        InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
-        StringBuilder response = new StringBuilder();
-        if (stream != null) {
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
-                }
-            }
-        }
-        lastHttpCode = code;
-        lastRaw = response.toString();
         return lastRaw;
     }
 
-    /** 最近一次 POST 的 HTTP 状态码与原始响应，用于分类为空时定位问题 */
+    private static String httpGet(String url) {
+        return execute(new Request.Builder().url(url).header("User-Agent", "okhttp/5.1.0").get().build());
+    }
+
+    private static String httpPostJson(String url, JSONObject body) {
+        // 服务端是 Spring @RequestBody，必须带 json 的 Content-Type，否则直接 415
+        return execute(new Request.Builder().url(url)
+                .header("User-Agent", "okhttp/5.1.0")
+                .header("Content-Type", "application/json; charset=utf-8")
+                .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"), body.toString()))
+                .build());
+    }
+
+    /** 最近一次请求的 HTTP 状态码与原始响应，分类为空时展示出来便于定位 */
     private static volatile int lastHttpCode = 0;
     private static volatile String lastRaw = "";
-
-    private Map<String, String> defaultHeaders() {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", "okhttp/5.1.0");
-        return headers;
-    }
 
     private String buildQuerySuffix() {
         return "?version_code=1600&version_name=1.6.0"
@@ -196,34 +194,20 @@ public class ShortWeiguan extends Spider {
     /** 接口偶发 500/超时，统一重试 3 次 */
     private String getRetry(String url) {
         for (int i = 0; i < 3; i++) {
-            try {
-                String resp = httpGet(url, defaultHeaders());
-                if (resp != null && resp.contains("\"code\":200")) return resp;
-                if (resp != null && resp.contains("\"code\": 200")) return resp;
-            } catch (Exception ignored) {
-            }
+            String resp = httpGet(url);
+            if (isOk(resp)) return resp;
         }
         return "";
     }
 
     private String postRetry(JSONObject body) {
-        String url = searchUrl("/drama/home/search");
-        for (int i = 0; i < 3; i++) {
-            try {
-                String resp = httpPostJson(url, body, defaultHeaders());
+        // 旧版 search + 新版 searchV2 都试，任一返回 code:200 即用
+        String[] paths = {"/drama/home/search", "/drama/home/searchV2"};
+        for (int round = 0; round < 3; round++) {
+            for (String path : paths) {
+                String resp = httpPostJson(searchUrl(path), body);
                 if (isOk(resp)) return resp;
-            } catch (Exception ignored) {
             }
-        }
-        // 兜底：走 TVBox 内置 OkHttp，设备上 HttpURLConnection 偶发被拦时仍能取到数据
-        try {
-            Map<String, String> headers = defaultHeaders();
-            headers.put("Content-Type", "application/json; charset=utf-8");
-            String resp = OkHttp.post(url, body.toString(), headers).getBody();
-            lastHttpCode = -1;
-            lastRaw = resp == null ? "" : resp;
-            if (isOk(resp)) return resp;
-        } catch (Exception ignored) {
         }
         return "";
     }
