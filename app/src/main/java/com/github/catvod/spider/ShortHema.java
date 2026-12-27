@@ -295,6 +295,7 @@ public class ShortHema extends Spider {
         // pageFlag 是游标：首页传空串，之后用上一页返回的 pageFlag 取下一页
         String pageFlag = "";
         ArrayList<JSONObject> list = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
         boolean hasMore = true;
         for (int i = 0; i < page && hasMore; i++) {
             JSONObject body = new JSONObject();
@@ -302,21 +303,29 @@ public class ShortHema extends Spider {
             body.put("pageFlag", pageFlag);
             body.put("theaterSubscriptSwitch", true);
             body.put("channelGroupId", groupId);
+            // channelType 必须带上，否则服务端会忽略 channelId，各频道返回同一份推荐
+            body.put("channelType", 1);
             if (classId > 0) {
                 body.put("channelId", classId);
             }
 
             JSONObject root = portalRequest("/free-video-portal/portal/1125", body, false);
             ArrayList<JSONObject> current = collectList(root);
-            if (i == page - 1) {
-                list.addAll(current);
+            int newCount = 0;
+            for (JSONObject item : current) {
+                String bookId = item.optString("vod_id");
+                if (TextUtils.isEmpty(bookId) || !seen.add(bookId)) {
+                    continue;
+                }
+                newCount++;
+                if (i == page - 1) {
+                    list.add(item);
+                }
             }
-            if (current.isEmpty()) {
-                hasMore = false;
-                break;
-            }
+            // 服务端库很小，翻到后面会整页重复：没有新内容就停止分页
             String next = root.optString("pageFlag");
-            hasMore = root.optBoolean("hasMore", !TextUtils.isEmpty(next)) && !TextUtils.isEmpty(next);
+            hasMore = newCount > 0 && root.optBoolean("hasMore", !TextUtils.isEmpty(next))
+                    && !TextUtils.isEmpty(next);
             pageFlag = next;
         }
 
