@@ -102,77 +102,153 @@ public class ShortHaokan extends Spider {
         }
     }
 
-    private static String findQualityUrl(JSONArray videos, String quality) throws JSONException {
+    private static String findQualityUrl(JSONArray videos, String quality) {
+        if (videos == null) {
+            return "";
+        }
         for (int i = 0; i < videos.length(); i++) {
-            JSONObject video = videos.getJSONObject(i);
-            if (quality.equals(video.getString("key"))) {
-                return video.getString("url");
+            JSONObject video = videos.optJSONObject(i);
+            if (video == null) {
+                continue;
+            }
+            if (quality.equals(video.optString("key"))) {
+                String url = video.optString("url");
+                if (!TextUtils.isEmpty(url)) {
+                    return url;
+                }
             }
         }
         return "";
     }
 
-    private static String extractVideoUrl(JSONArray videos) throws JSONException {
+    private static String extractVideoUrl(JSONArray videos) {
         if (videos == null || videos.length() == 0) {
             return "";
         }
         String url = findQualityUrl(videos, "1080p");
-        if (!url.isEmpty()) {
-            return url;
+        if (TextUtils.isEmpty(url)) {
+            url = findQualityUrl(videos, "sc");
         }
-        url = findQualityUrl(videos, "sc");
-        return !url.isEmpty() ? url : videos.getJSONObject(0).getString("url");
+        if (TextUtils.isEmpty(url)) {
+            url = findQualityUrl(videos, "sd");
+        }
+        if (TextUtils.isEmpty(url)) {
+            JSONObject first = videos.optJSONObject(0);
+            url = first == null ? "" : first.optString("url");
+        }
+        return url;
+    }
+
+    private static JSONObject toVod(JSONObject video) throws JSONException {
+        JSONObject item = new JSONObject();
+        item.put("vod_id", video.optString("playlet_id"));
+        item.put("vod_name", video.optString("playlet_title"));
+        item.put("vod_pic", video.optString("playlet_poster"));
+        item.put("vod_remarks", video.optString("episodes_num_text"));
+        return item;
+    }
+
+    private static JSONArray parseVodList(JSONArray videos) throws JSONException {
+        JSONArray resultList = new JSONArray();
+        if (videos == null) {
+            return resultList;
+        }
+        for (int i = 0; i < videos.length(); i++) {
+            JSONObject video = videos.optJSONObject(i);
+            if (video == null || TextUtils.isEmpty(video.optString("playlet_id"))) {
+                continue;
+            }
+            resultList.put(toVod(video));
+        }
+        return resultList;
     }
 
     public String categoryContent(String str, String str2, boolean z, HashMap<String, String> map) throws JSONException {
         if (map != null && map.get("cateId") != null) {
             str = map.get("cateId");
         }
-        HashMap<String, String> params = form("tag_id", str, "rn", "9");
-        params.put("pn", str2);
-        String response = httpPostForm(BASE_URL + "/haokan/ui-feed/playletTagsFeed?osbranch=a0", params, requestHeaders());
-        int i = Integer.parseInt(str2);
-        int iCeil = (int) Math.ceil(((double) Integer.MAX_VALUE) / ((double) 9));
-        JSONArray videoList = new JSONObject(response).getJSONObject("data").getJSONArray("list");
-        JSONArray resultList = new JSONArray();
-        for (int i2 = 0; i2 < videoList.length(); i2++) {
-            JSONObject video = videoList.getJSONObject(i2);
-            JSONObject item = new JSONObject();
-            item.put("vod_id", video.getString("playlet_id"));
-            item.put("vod_name", video.getString("playlet_title"));
-            item.put("vod_pic", video.getString("playlet_poster"));
-            item.put("vod_remarks", video.getString("episodes_num_text"));
-            resultList.put(item);
+        int page = 1;
+        try {
+            page = Integer.parseInt(str2);
+        } catch (Exception ignored) {
         }
+        if (page <= 0) {
+            page = 1;
+        }
+        HashMap<String, String> params = form("tag_id", str, "rn", "15");
+        params.put("pn", String.valueOf(page));
+        String response = httpPostForm(BASE_URL + "/haokan/ui-feed/playletTagsFeed?osbranch=a0", params, requestHeaders());
+        JSONObject data = new JSONObject(response).getJSONObject("data");
+        JSONArray resultList = parseVodList(data.optJSONArray("list"));
+        boolean hasMore = data.optInt("has_more", 0) == 1 && resultList.length() > 0;
+
         JSONObject result = new JSONObject();
-        result.put("page", i);
-        result.put("pagecount", iCeil);
-        result.put("limit", 9);
-        result.put("total", Integer.MAX_VALUE);
+        result.put("page", page);
+        result.put("pagecount", hasMore ? page + 1 : page);
+        result.put("limit", 15);
+        result.put("total", hasMore ? (page + 1) * 15 : page * 15);
         result.put("list", resultList);
         return result.toString();
     }
 
+    private static JSONObject fetchDetail(String playletId) {
+        // 新接口：vid 传 0 就能直接拿到完整剧集列表，不再需要先查 commonlist
+        try {
+            String response = httpPostForm(BASE_URL + "/haokan/ui-video/playlet/rec/detail?osbranch=a0",
+                    form("vid", "0", "playlet_id", playletId), requestHeaders());
+            JSONObject resp = new JSONObject(response);
+            if (resp.optInt("status", -1) == 0) {
+                JSONObject data = resp.optJSONObject("data");
+                if (data != null && data.optJSONArray("vid_list") != null) {
+                    return data;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        // 兜底：老流程，先用 commonlist 找到第一集的 vid
+        try {
+            String commonList = String.format(
+                    "enable_enter_playlet=0&seek_time=0&hotspot=0&auto_show_hot_point_panel=0&type=playlet&commonlist_id=%s&scene=&vid=&enable_atlas=0&mark_pn=&uk=&ctime=0&from=playlet_new&id=%s&rn=10&pn=1&direction=3",
+                    System.currentTimeMillis(),
+                    playletId);
+            JSONObject commonResponse = new JSONObject(httpPostForm(BASE_URL + "/appui/api?osbranch=a0", form("video/commonlist", commonList), requestHeaders()));
+            String videoId = commonResponse.getJSONObject("video/commonlist").getJSONObject("data").getJSONArray("results").getJSONObject(0).getJSONObject("content").getString("vid");
+            return new JSONObject(httpPostForm(BASE_URL + "/haokan/ui-video/playlet/rec/detail?osbranch=a0",
+                    form("vid", videoId, "playlet_id", playletId), requestHeaders())).getJSONObject("data");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public String detailContent(List<String> list) throws JSONException {
         String playletId = list.get(0);
-        String commonList = String.format(
-                "enable_enter_playlet=0&seek_time=0&hotspot=0&auto_show_hot_point_panel=0&type=playlet&commonlist_id=%s&scene=&vid=&enable_atlas=0&mark_pn=&uk=&ctime=0&from=playlet_new&id=%s&rn=10&pn=1&direction=3",
-                System.currentTimeMillis(),
-                playletId);
-        JSONObject commonResponse = new JSONObject(httpPostForm(BASE_URL + "/appui/api?osbranch=a0", form("video/commonlist", commonList), requestHeaders()));
-        String videoId = commonResponse.getJSONObject("video/commonlist").getJSONObject("data").getJSONArray("results").getJSONObject(0).getJSONObject("content").getString("vid");
-        JSONObject detail = new JSONObject(httpPostForm(BASE_URL + "/haokan/ui-video/playlet/rec/detail?osbranch=a0", form("vid", videoId, "playlet_id", playletId), requestHeaders())).getJSONObject("data");
-
+        JSONObject detail = fetchDetail(playletId);
         JSONObject item = new JSONObject();
         item.put("vod_id", playletId);
-        item.put("vod_name", detail.getString("playlet_title"));
-        item.put("vod_pic", detail.getString("playlet_poster"));
-        item.put("vod_content", detail.getString("description"));
+        if (detail == null) {
+            item.put("vod_name", playletId);
+            item.put("vod_play_from", "短剧");
+            item.put("vod_play_url", "");
+            JSONArray listResult = new JSONArray();
+            listResult.put(item);
+            JSONObject result = new JSONObject();
+            result.put("list", listResult);
+            return result.toString();
+        }
+        item.put("vod_name", detail.optString("playlet_title", playletId));
+        item.put("vod_pic", detail.optString("playlet_poster"));
+        item.put("vod_content", detail.optString("description"));
 
-        JSONArray episodes = detail.getJSONArray("vid_list");
+        JSONArray episodes = detail.optJSONArray("vid_list");
         ArrayList<String> playUrls = new ArrayList<>();
-        for (int i = 0; i < episodes.length(); i++) {
-            playUrls.add("第" + (i + 1) + "集$" + episodes.getString(i) + "|||" + playletId);
+        if (episodes != null) {
+            for (int i = 0; i < episodes.length(); i++) {
+                String vid = episodes.optString(i);
+                if (TextUtils.isEmpty(vid)) {
+                    continue;
+                }
+                playUrls.add("第" + (i + 1) + "集$" + vid + "|||" + playletId);
+            }
         }
         item.put("vod_play_from", "短剧");
         item.put("vod_play_url", TextUtils.join("#", playUrls));
@@ -186,21 +262,52 @@ public class ShortHaokan extends Spider {
 
     public String homeContent(boolean z) throws JSONException {
         String response = httpPostForm(BASE_URL + "/haokan/ui-feed/playletShelfFeed?osbranch=a0", form("from", "feed"), requestHeaders());
-        JSONArray panels = new JSONObject(response).getJSONObject("data").getJSONArray("playlet_shelf_filter_panel");
-        ArrayList<JSONObject> categories = new ArrayList<>();
-        for (int i = 0; i < panels.length(); i++) {
-            JSONArray tagList = panels.getJSONObject(i).getJSONArray("tag_list");
-            for (int j = 0; j < tagList.length(); j++) {
-                JSONObject tag = tagList.getJSONObject(j);
+        JSONObject data = new JSONObject(response).getJSONObject("data");
+
+        JSONArray categories = new JSONArray();
+        JSONArray tags = data.optJSONArray("playlet_tags");
+        if (tags != null) {
+            for (int i = 0; i < tags.length(); i++) {
+                JSONObject tag = tags.getJSONObject(i);
                 JSONObject category = new JSONObject();
-                category.put("type_id", tag.getString("tag_id"));
-                category.put("type_name", tag.getString("name"));
-                categories.add(category);
+                category.put("type_id", String.valueOf(tag.optInt("tag_id")));
+                category.put("type_name", tag.optString("name"));
+                categories.put(category);
             }
         }
+
+        // 首页推荐 = 轮播 + 热播剧第一页
+        JSONArray recommend = new JSONArray();
+        ArrayList<String> seen = new ArrayList<>();
+        JSONArray banner = data.optJSONArray("playlet_banner");
+        appendUnique(recommend, seen, parseVodList(banner));
+        if (categories.length() > 0) {
+            String firstTag = categories.getJSONObject(0).optString("type_id");
+            HashMap<String, String> params = form("tag_id", firstTag, "rn", "15");
+            params.put("pn", "1");
+            try {
+                String feed = httpPostForm(BASE_URL + "/haokan/ui-feed/playletTagsFeed?osbranch=a0", params, requestHeaders());
+                appendUnique(recommend, seen, parseVodList(new JSONObject(feed).getJSONObject("data").optJSONArray("list")));
+            } catch (Exception ignored) {
+            }
+        }
+
         JSONObject wrapper = new JSONObject();
-        wrapper.put("class", new JSONArray(categories));
+        wrapper.put("class", categories);
+        wrapper.put("list", recommend);
         return wrapper.toString();
+    }
+
+    private static void appendUnique(JSONArray target, ArrayList<String> seen, JSONArray source) throws JSONException {
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.getJSONObject(i);
+            String id = item.optString("vod_id");
+            if (TextUtils.isEmpty(id) || seen.contains(id)) {
+                continue;
+            }
+            seen.add(id);
+            target.put(item);
+        }
     }
 
     public void init(Context context, String str) throws Exception {
@@ -208,19 +315,45 @@ public class ShortHaokan extends Spider {
     }
 
     public String playerContent(String str, String str2, List<String> list) throws Exception {
-        String[] parts = str2.split("\\|\\|||");
-        String relate = "method=post&vid=" + parts[0] + "&immersive_mode=v4_5&tplname=feed_small_video&tag=playlet_talos&tab=detail&external_from=&is_dp_video=0&immersive_square_type=3&video_set_id=" + parts[1] + "&play_screen_type=1&play_volume_type=2&play_external_device_type=1";
-        String response = httpPostForm(BASE_URL + "/appui/api?osbranch=a0", form("video/relate", relate), requestHeaders());
-        JSONObject data = new JSONObject(response).getJSONObject("video/relate").getJSONObject("data");
-        JSONObject result = new JSONObject();
-        try {
-            String url = extractVideoUrl(data.getJSONObject("cur_video").getJSONArray("clarityUrl"));
-            result.put("parse", 0);
-            result.put("url", url);
-        } catch (Exception e) {
-            result.put("parse", 0);
-            result.put("url", "");
+        // 播放 id 形如 "vid|||playletId"
+        String vid = str2;
+        String playletId = "";
+        String[] parts = str2.split("\\|\\|\\|");
+        if (parts.length > 0 && !TextUtils.isEmpty(parts[0])) {
+            vid = parts[0];
         }
+        if (parts.length > 1) {
+            playletId = parts[1];
+        }
+
+        String relate = "method=post&vid=" + vid + "&immersive_mode=v4_5&tplname=feed_small_video&tag=playlet_talos&tab=detail&external_from=&is_dp_video=0&immersive_square_type=3&video_set_id=" + playletId + "&play_screen_type=1&play_volume_type=2&play_external_device_type=1";
+        String url = "";
+        for (int i = 0; i < 2 && TextUtils.isEmpty(url); i++) {
+            try {
+                String response = httpPostForm(BASE_URL + "/appui/api?osbranch=a0", form("video/relate", relate), requestHeaders());
+                JSONObject data = new JSONObject(response).getJSONObject("video/relate").getJSONObject("data");
+                JSONObject current = data.getJSONObject("cur_video");
+                // 新版字段：clarityUrl(1080p/sc/sd)，失败再退到 video_src / play_url
+                if (current.has("clarityUrl")) {
+                    url = extractVideoUrl(current.optJSONArray("clarityUrl"));
+                }
+                if (TextUtils.isEmpty(url)) {
+                    url = current.optString("video_src");
+                }
+                if (TextUtils.isEmpty(url)) {
+                    url = current.optString("play_url");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        // CDN 同时支持 https，强制升级避免 TVBox 拦截明文 http
+        if (url.startsWith("http://")) {
+            url = "https://" + url.substring(7);
+        }
+
+        JSONObject result = new JSONObject();
+        result.put("parse", 0);
+        result.put("url", url);
         result.put("header", new JSONObject(requestHeaders()));
         return result.toString();
     }
