@@ -61,41 +61,86 @@ public class AppXY extends Spider {
         }
     }
 
+    /** 站点大量直链是 http://，TVBox 会拦明文，统一升级到 https */
+    private String fixUrl(String url) {
+        String s = url == null ? "" : url.trim();
+        if (s.isEmpty() || "null".equals(s)) return "";
+        if (s.startsWith("//")) return "https:" + s;
+        if (s.startsWith("http://")) return "https://" + s.substring(7);
+        return s;
+    }
+
+    /** 登录换 token：失败重试两次，返回是否成功 */
+    private synchronized boolean login() {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                long timestamp = System.currentTimeMillis();
+                JSONObject loginBody = new JSONObject();
+                String device = java.util.UUID.randomUUID().toString().replace("-", "");
+                loginBody.put("device", device);
+                loginBody.put("package_name", "com.jz.xydj");
+                loginBody.put("android_id", device.substring(0, 16));
+                loginBody.put("install_first_open", true);
+                loginBody.put("first_install_time", timestamp);
+                loginBody.put("last_update_time", timestamp);
+                loginBody.put("timestamp", timestamp);
+                loginBody.put("report_link_url", "");
+                loginBody.put("authorization", "");
+                String encryptedBody = aesEcbEncrypt(loginBody.toString());
+                Map<String, String> loginHeaders = new HashMap<>();
+                loginHeaders.put("platform", "1");
+                loginHeaders.put("user_agent", LOGIN_UA);
+                loginHeaders.put("content-type", "application/json; charset=utf-8");
+                String response = OkHttp.post(LOGIN_URL, encryptedBody, loginHeaders).getBody();
+                JSONObject resultJson = new JSONObject(response == null ? "{}" : response);
+                JSONObject data = resultJson.optJSONObject("data");
+                String token = data == null ? "" : data.optString("token", "");
+                if (!TextUtils.isEmpty(token)) {
+                    mToken = token;
+                    return true;
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }
+        return false;
+    }
+
+    private void ensureToken() {
+        if (TextUtils.isEmpty(mToken)) login();
+    }
+
+    /** 带 token 请求；遇到 token 失效自动重新登录一次 */
+    private String fetch(String url) {
+        ensureToken();
+        String body = OkHttp.string(url, getHeaders());
+        if (body != null && body.contains("token check fail")) {
+            if (login()) body = OkHttp.string(url, getHeaders());
+        }
+        return body == null ? "" : body;
+    }
+
+    private String post(String url, String payload) {
+        ensureToken();
+        String body = OkHttp.post(url, payload, getHeaders()).getBody();
+        if (body != null && body.contains("token check fail")) {
+            if (login()) body = OkHttp.post(url, payload, getHeaders()).getBody();
+        }
+        return body == null ? "" : body;
+    }
+
     @Override
     public void init(Context context, String str) {
+        // 客服配置（jiduo.txt）已 403，单独 try，不能影响登录
         try {
             String config = OkHttp.string(CONFIG_URL);
-            Pattern pattern2 = Pattern.compile("s2='([^']*)'");
-            Matcher matcher2 = pattern2.matcher(config);
-            if (matcher2.find()) {
-                mExtra = matcher2.group(1);
+            if (config != null) {
+                Matcher matcher2 = Pattern.compile("s2='([^']*)'").matcher(config);
+                if (matcher2.find()) mExtra = matcher2.group(1);
             }
-            long timestamp = System.currentTimeMillis();
-            JSONObject loginBody = new JSONObject();
-            String device = java.util.UUID.randomUUID().toString().replace("-", "");
-            loginBody.put("device", device);
-            loginBody.put("package_name", "com.jz.xydj");
-            loginBody.put("android_id", device.substring(0, 16));
-            loginBody.put("install_first_open", true);
-            loginBody.put("first_install_time", timestamp);
-            loginBody.put("last_update_time", timestamp);
-            loginBody.put("timestamp", timestamp);
-            loginBody.put("report_link_url", "");
-            loginBody.put("authorization", "");
-            String encryptedBody = aesEcbEncrypt(loginBody.toString());
-            Map<String, String> loginHeaders = new HashMap<>();
-            loginHeaders.put("platform", "1");
-            loginHeaders.put("user_agent", LOGIN_UA);
-            loginHeaders.put("content-type", "application/json; charset=utf-8");
-            String response = OkHttp.post(LOGIN_URL, encryptedBody, loginHeaders).getBody();
-            JSONObject resultJson = new JSONObject(response);
-            JSONObject data = resultJson.optJSONObject("data");
-            if (data != null) {
-                mToken = data.optString("token");
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (Exception ignored) {
         }
+        ensureToken();
     }
 
     @Override
@@ -109,7 +154,7 @@ public class AppXY extends Spider {
         classes.add(new Class("3", "新剧"));
         try {
             String url = SITE_URL + "/v1/theater/home_page?theater_class_id=1&class2_id=4&page_num=1&page_size=24";
-            JSONObject response = new JSONObject(OkHttp.string(url, getHeaders()));
+            JSONObject response = new JSONObject(fetch(url));
             JSONObject data = response.optJSONObject("data");
             if (data == null) return Result.string(classes, list);
             JSONArray jsonArray = data.optJSONArray("list");
@@ -122,7 +167,7 @@ public class AppXY extends Spider {
                     list.add(new Vod(
                         theater.optString("id"),
                         theater.optString("title"),
-                        theater.optString("cover_url"),
+                        fixUrl(theater.optString("cover_url")),
                         theater.optString("play_amount_str")
                     ));
                 }
@@ -138,7 +183,7 @@ public class AppXY extends Spider {
         ArrayList<Vod> list = new ArrayList<>();
         try {
             String url = SITE_URL + "/v1/theater/home_page?theater_class_id=" + tid + "&page_num=" + pg + "&page_size=24";
-            JSONObject response = new JSONObject(OkHttp.string(url, getHeaders()));
+            JSONObject response = new JSONObject(fetch(url));
             JSONObject data = response.optJSONObject("data");
             if (data == null) return Result.string(list);
             JSONArray jsonArray = data.optJSONArray("list");
@@ -151,7 +196,7 @@ public class AppXY extends Spider {
                     list.add(new Vod(
                         theater.optString("id"),
                         theater.optString("title"),
-                        theater.optString("cover_url"),
+                        fixUrl(theater.optString("cover_url")),
                         theater.optString("theme")
                     ));
                 }
@@ -167,17 +212,18 @@ public class AppXY extends Spider {
         try {
             String id = ids.get(0);
             String url = SITE_URL + "/v2/theater_parent/detail?theater_parent_id=" + id;
-            JSONObject response = new JSONObject(OkHttp.string(url, getHeaders()));
+            JSONObject response = new JSONObject(fetch(url));
             JSONObject data = response.optJSONObject("data");
             if (data == null) return Result.error("详情数据为空");
             Vod vod = new Vod();
             vod.setVodId(id);
             vod.setVodName(data.optString("title"));
+            vod.setVodPic(fixUrl(data.optString("cover_url")));
             vod.setVodContent("剧情：" + data.optString("introduction"));
             vod.setVodRemarks(data.optString("filing"));
             String playFrom = "星芽";
             String playUrl = "";
-            String videoUrl = data.optString("video_url", "");
+            String videoUrl = fixUrl(data.optString("video_url", ""));
             if (!TextUtils.isEmpty(videoUrl)) {
                 playUrl = "1$" + videoUrl;
             } else if (!TextUtils.isEmpty(mExtra)) {
@@ -192,7 +238,9 @@ public class AppXY extends Spider {
                     JSONObject theater = theaters.optJSONObject(i);
                     if (theater == null) continue;
                     String num = theater.optString("num");
-                    String sonUrl = theater.optString("son_video_url");
+                    String sonUrl = fixUrl(theater.optString("son_video_url"));
+                    if (TextUtils.isEmpty(sonUrl)) continue;
+                    if (num.matches("\\d+")) num = "第" + num + "集";
                     episodes.add(num + "$" + sonUrl);
                 }
                 playFrom = "星芽";
@@ -217,7 +265,7 @@ public class AppXY extends Spider {
             JSONObject body = new JSONObject();
             body.put("text", key);
             String url = SITE_URL + "/v3/search";
-            String response = OkHttp.post(url, body.toString(), getHeaders()).getBody();
+            String response = post(url, body.toString());
             JSONObject result = new JSONObject(response);
             JSONObject data = result.optJSONObject("data");
             if (data == null) return Result.string(list);
@@ -231,7 +279,7 @@ public class AppXY extends Spider {
                     list.add(new Vod(
                         item.optString("id"),
                         item.optString("title"),
-                        item.optString("cover_url"),
+                        fixUrl(item.optString("cover_url")),
                         item.optString("score_str")
                     ));
                 }
@@ -245,7 +293,7 @@ public class AppXY extends Spider {
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) {
         return Result.get()
-            .url(id)
+            .url(fixUrl(id))
             .header(getHeaders())
             .string();
     }
