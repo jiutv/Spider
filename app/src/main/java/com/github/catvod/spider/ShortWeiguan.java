@@ -65,6 +65,8 @@ public class ShortWeiguan extends Spider {
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
         connection.setDoInput(true);
+        // 服务端 Spring @RequestBody，缺少该头会直接 415，导致分类/搜索全空
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         if (headers != null) {
             for (Map.Entry<String, String> entry : headers.entrySet()) {
                 if (entry.getKey() != null && entry.getValue() != null) {
