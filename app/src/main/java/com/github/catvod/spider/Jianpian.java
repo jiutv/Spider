@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -214,6 +215,41 @@ public class Jianpian extends Spider {
         }
     }
 
+    /** 加密 GET：无请求体，只做签名（线路列表用） */
+    private JSONObject secureGet(String path) {
+        ensureKeys();
+        try {
+            long ts = System.currentTimeMillis() / 1000;
+            byte[] nonce = randomBytes(12);
+            String nonceB64 = b64(nonce);
+            String signText = "GET\n" + path + "\n" + ts + "\n" + nonceB64 + "\n" + hex(sha256(new byte[0]));
+            Request request = builder(path)
+                    .header("X-Device-ID", DEVICE_ID)
+                    .header("X-JP-Runtime-Authorization", "Bearer " + CREDENTIAL)
+                    .header("X-JP-Crypto-Version", "1")
+                    .header("X-JP-Accept-Business-Status", "body")
+                    .header("X-JP-Timestamp", String.valueOf(ts))
+                    .header("X-JP-Nonce", nonceB64)
+                    .header("X-JP-Signature", b64(hmac(reqAuthKey, utf8(signText))))
+                    .get()
+                    .build();
+            try (Response response = http.newCall(request).execute()) {
+                int code = response.code();
+                String body = response.body() == null ? "" : response.body().string();
+                if (TextUtils.isEmpty(body)) return null;
+                JSONObject json = new JSONObject(body);
+                if (!"A256GCM".equals(json.optString("alg"))) return json;
+                String respAad = "jp-api-response-v1\nGET\n" + path + "\n" + code + "\n" + ts + "\n" + nonceB64 + "\n" + DEVICE_ID;
+                byte[] plain = gcm(Cipher.DECRYPT_MODE, respBodyKey, unb64(json.optString("nonce")),
+                        unb64(json.optString("data")), utf8(respAad));
+                return new JSONObject(utf8(plain));
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------------ 数据转换
 
     private List<Vod> parseItems(JSONArray items) {
@@ -266,10 +302,26 @@ public class Jianpian extends Spider {
     public String homeContent(boolean filter) {
         ArrayList<Class> classes = new ArrayList<>();
         for (String[] kind : KINDS) classes.add(new Class(kind[0], kind[1]));
-        // 与 App 首页一致：混合热播流（sort=popular），30 条
-        JSONObject data = catalog("", 1, "popular");
-        List<Vod> list = data == null ? new ArrayList<>() : parseItems(data.optJSONArray("items"));
-        return Result.string(classes, list);
+        // App 首页的影片分散在「热播流 + 最新 + 排行」里，全部合并去重
+        LinkedHashMap<String, Vod> merged = new LinkedHashMap<>();
+        collect(merged, catalog("", 1, "popular"));
+        JSONObject home = get("/api/v1/home");
+        if (home != null) {
+            collect(merged, home.optJSONArray("latest"));
+            collect(merged, home.optJSONArray("ranking"));
+        }
+        return Result.string(classes, new ArrayList<>(merged.values()));
+    }
+
+    private void collect(LinkedHashMap<String, Vod> target, JSONObject data) {
+        if (data != null) collect(target, data.optJSONArray("items"));
+    }
+
+    private void collect(LinkedHashMap<String, Vod> target, JSONArray items) {
+        if (items == null) return;
+        for (Vod vod : parseItems(items)) {
+            if (!target.containsKey(vod.getVodId())) target.put(vod.getVodId(), vod);
+        }
     }
 
     @Override
@@ -320,42 +372,64 @@ public class Jianpian extends Spider {
         }
         if (actors.length() > 0) vod.setVodActor(actors.toString());
 
-        // 剧集：key 会拼进播放串，播放时再换真实地址
-        ArrayList<String> plays = new ArrayList<>();
-        JSONObject eps = get("/api/v1/works/" + id + "/episodes?page=1&page_size=500");
-        if (eps != null) {
-            JSONArray items = eps.optJSONArray("items");
+        // App 详情页可以切换多条线路，这里把每条线路都做成一个播放源
+        ArrayList<String> froms = new ArrayList<>();
+        ArrayList<String> sources = new ArrayList<>();
+        JSONObject linesData = secureGet("/api/v1/works/" + id + "/media-lines");
+        JSONArray lines = linesData == null ? null : linesData.optJSONArray("items");
+        if (lines == null || lines.length() == 0) {
+            lines = new JSONArray();
+            JSONObject fallback = new JSONObject();
+            try {
+                fallback.put("key", "");
+                fallback.put("name", "荐片");
+            } catch (Exception ignored) {
+            }
+            lines.put(fallback);
+        }
+        for (int i = 0; i < lines.length(); i++) {
+            JSONObject line = lines.optJSONObject(i);
+            if (line == null) continue;
+            String lineKey = line.optString("key");
+            String lineName = line.optString("name");
+            if (TextUtils.isEmpty(lineName)) lineName = "线路" + (i + 1);
+            String epsPath = "/api/v1/works/" + id + "/episodes?page=1&page_size=500";
+            if (!TextUtils.isEmpty(lineKey)) epsPath = epsPath + "&line_key=" + lineKey;
+            JSONObject eps = get(epsPath);
+            JSONArray items = eps == null ? null : eps.optJSONArray("items");
+            ArrayList<String> plays = new ArrayList<>();
             if (items != null) {
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject ep = items.optJSONObject(i);
+                for (int j = 0; j < items.length(); j++) {
+                    JSONObject ep = items.optJSONObject(j);
                     if (ep == null) continue;
-                    String key = ep.optString("key");
-                    if (TextUtils.isEmpty(key)) continue;
-                    String name = ep.optString("name");
-                    if (TextUtils.isEmpty(name)) name = "第" + (i + 1) + "集";
-                    plays.add(name + "$" + id + "|" + key);
+                    String epKey = ep.optString("key");
+                    if (TextUtils.isEmpty(epKey)) continue;
+                    String epName = ep.optString("name");
+                    if (TextUtils.isEmpty(epName)) epName = "第" + (j + 1) + "集";
+                    plays.add(epName + "$" + id + "|" + lineKey + "|" + epKey);
                 }
             }
+            if (plays.isEmpty()) plays.add("正片$" + id + "|" + lineKey + "|1");
+            froms.add(lineName);
+            sources.add(TextUtils.join("#", plays));
         }
-        if (plays.isEmpty()) plays.add("正片$" + id + "|1");
-        vod.setVodPlayFrom("荐片");
-        vod.setVodPlayUrl(TextUtils.join("#", plays));
+        vod.setVodPlayFrom(TextUtils.join("$$$", froms));
+        vod.setVodPlayUrl(TextUtils.join("$$$", sources));
         return Result.string(vod);
     }
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) {
-        String workId = id;
-        String episodeKey = "1";
-        int index = id == null ? -1 : id.indexOf('|');
-        if (index > 0) {
-            workId = id.substring(0, index);
-            episodeKey = id.substring(index + 1);
-        }
+        String raw = id == null ? "" : id;
+        String[] parts = raw.split("\\|");
+        String workId = parts.length > 0 ? parts[0] : raw;
+        String lineKey = parts.length >= 3 ? parts[1] : "";
+        String episodeKey = parts.length >= 3 ? parts[2] : (parts.length == 2 ? parts[1] : "1");
         JSONObject payload = new JSONObject();
         try {
             payload.put("work_id", Long.parseLong(workId));
             payload.put("episode_key", episodeKey);
+            if (!TextUtils.isEmpty(lineKey)) payload.put("preferred_line_key", lineKey);
         } catch (Exception e) {
             e.printStackTrace();
         }
