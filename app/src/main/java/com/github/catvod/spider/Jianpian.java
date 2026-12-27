@@ -319,8 +319,15 @@ public class Jianpian extends Spider {
 
     private void collect(LinkedHashMap<String, Vod> target, JSONArray items) {
         if (items == null) return;
-        for (Vod vod : parseItems(items)) {
-            if (!target.containsKey(vod.getVodId())) target.put(vod.getVodId(), vod);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id");
+            String name = item.optString("title");
+            if (TextUtils.isEmpty(id) || TextUtils.isEmpty(name) || target.containsKey(id)) continue;
+            String remarks = item.optString("remarks");
+            if (TextUtils.isEmpty(remarks)) remarks = item.optString("year");
+            target.put(id, new Vod(id, name, item.optString("poster_url"), remarks));
         }
     }
 
