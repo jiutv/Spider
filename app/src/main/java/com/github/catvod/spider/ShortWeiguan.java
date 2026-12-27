@@ -39,7 +39,7 @@ public class ShortWeiguan extends Spider {
     private static volatile boolean useFallbackIp = false;
     private static OkHttpClient client;
 
-    private static synchronized OkHttpClient client() {
+    private static synchronized OkHttpClient httpClient() {
         if (client == null) {
             client = new OkHttpClient.Builder()
                     .connectTimeout(15, TimeUnit.SECONDS)
@@ -76,7 +76,7 @@ public class ShortWeiguan extends Spider {
     }
 
     private static String execute(Request request) {
-        try (Response response = client().newCall(request).execute()) {
+        try (Response response = httpClient().newCall(request).execute()) {
             lastHttpCode = response.code();
             lastRaw = response.body() == null ? "" : response.body().string();
         } catch (Exception e) {
