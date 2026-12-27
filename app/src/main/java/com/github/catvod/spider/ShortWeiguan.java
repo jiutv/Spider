@@ -5,6 +5,7 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.util.Base64;
 import com.github.catvod.crawler.Spider;
+import com.github.catvod.net.OkHttp;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -81,21 +82,25 @@ public class ShortWeiguan extends Spider {
                 outputStream.write(bytes);
             }
         }
-        InputStream stream = connection.getResponseCode() >= 200 && connection.getResponseCode() < 300
-                ? connection.getInputStream()
-                : connection.getErrorStream();
-        if (stream == null) {
-            return "";
-        }
+        int code = connection.getResponseCode();
+        InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
         StringBuilder response = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                response.append(line);
+        if (stream != null) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
             }
         }
-        return response.toString();
+        lastHttpCode = code;
+        lastRaw = response.toString();
+        return lastRaw;
     }
+
+    /** 最近一次 POST 的 HTTP 状态码与原始响应，用于分类为空时定位问题 */
+    private static volatile int lastHttpCode = 0;
+    private static volatile String lastRaw = "";
 
     private Map<String, String> defaultHeaders() {
         Map<String, String> headers = new HashMap<>();
@@ -202,15 +207,29 @@ public class ShortWeiguan extends Spider {
     }
 
     private String postRetry(JSONObject body) {
+        String url = searchUrl("/drama/home/search");
         for (int i = 0; i < 3; i++) {
             try {
-                String resp = httpPostJson(searchUrl("/drama/home/search"), body, defaultHeaders());
-                if (resp != null && resp.contains("\"code\":200")) return resp;
-                if (resp != null && resp.contains("\"code\": 200")) return resp;
+                String resp = httpPostJson(url, body, defaultHeaders());
+                if (isOk(resp)) return resp;
             } catch (Exception ignored) {
             }
         }
+        // 兜底：走 TVBox 内置 OkHttp，设备上 HttpURLConnection 偶发被拦时仍能取到数据
+        try {
+            Map<String, String> headers = defaultHeaders();
+            headers.put("Content-Type", "application/json; charset=utf-8");
+            String resp = OkHttp.post(url, body.toString(), headers).getBody();
+            lastHttpCode = -1;
+            lastRaw = resp == null ? "" : resp;
+            if (isOk(resp)) return resp;
+        } catch (Exception ignored) {
+        }
         return "";
+    }
+
+    private static boolean isOk(String resp) {
+        return resp != null && (resp.contains("\"code\":200") || resp.contains("\"code\": 200"));
     }
 
     private static String pickUrl(JSONArray clarity) {
@@ -256,6 +275,16 @@ public class ShortWeiguan extends Spider {
             data = new JSONObject(response).optJSONArray("data");
         }
         ArrayList<JSONObject> list = parseList(data);
+        if (list.isEmpty()) {
+            // 定位用：把接口真实返回暴露成一张卡，便于确认是 415/超时/风控
+            JSONObject debug = new JSONObject();
+            debug.put("vod_id", "debug");
+            debug.put("vod_name", "接口无数据 HTTP=" + lastHttpCode);
+            debug.put("vod_pic", "");
+            String raw = lastRaw == null ? "" : lastRaw.replaceAll("\\s+", " ");
+            debug.put("vod_remarks", raw.length() > 60 ? raw.substring(0, 60) : raw);
+            list.add(debug);
+        }
 
         JSONObject result = new JSONObject();
         result.put("page", page);
