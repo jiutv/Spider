@@ -231,6 +231,25 @@ public class ShortWeiguan extends Spider {
         return best;
     }
 
+    /** 列表流：subject 为空时服务端返回混合推荐流 */
+    private ArrayList<JSONObject> fetchList(String subject, int page) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("audience", "全部");
+            body.put("order", "最新");
+            body.put("page", page);
+            body.put("pageSize", 30);
+            body.put("searchWord", "");
+            body.put("subject", subject == null ? "" : subject);
+            String response = postRetry(body);
+            if (!TextUtils.isEmpty(response)) {
+                return parseList(new JSONObject(response).optJSONArray("data"));
+            }
+        } catch (Exception ignored) {
+        }
+        return new ArrayList<>();
+    }
+
     public String categoryContent(String str, String str2, boolean z, HashMap<String, String> map) throws JSONException {
         if (map != null && map.containsKey("cateId")) {
             str = map.get("cateId");
@@ -245,20 +264,7 @@ public class ShortWeiguan extends Spider {
         // “推荐”走空 subject，服务端会返回混合推荐流
         String subject = "推荐".equals(str) ? "" : (str == null ? "" : str);
 
-        JSONObject body = new JSONObject();
-        body.put("audience", "全部");
-        body.put("order", "最新");
-        body.put("page", page);
-        body.put("pageSize", 30);
-        body.put("searchWord", "");
-        body.put("subject", subject);
-
-        JSONArray data = null;
-        String response = postRetry(body);
-        if (!TextUtils.isEmpty(response)) {
-            data = new JSONObject(response).optJSONArray("data");
-        }
-        ArrayList<JSONObject> list = parseList(data);
+        ArrayList<JSONObject> list = fetchList(subject, page);
         if (list.isEmpty()) {
             // 定位用：把接口真实返回暴露成一张卡，便于确认是 415/超时/风控
             JSONObject debug = new JSONObject();
@@ -362,6 +368,11 @@ public class ShortWeiguan extends Spider {
 
         JSONObject result = new JSONObject();
         result.put("class", classes);
+        // 首页推荐位直接展示推荐流
+        ArrayList<JSONObject> hot = fetchList("", 1);
+        if (!hot.isEmpty()) {
+            result.put("list", toJSONArray(hot));
+        }
         return result.toString();
     }
 
