@@ -41,4 +41,19 @@ jobs:
         with:
           default_author: github_actions
           message: 'update spider jar and json'
-          add: "['./jar/custom_spider.jar', './jar/custom_spider.jar.md5','./json/index.json']"
+          add: "['./jar/custom_spider.jar', './jar/custom_spider.jar.md5']"
+          push: false
+
+      - name: Push with rebase retry
+        run: |
+          set -e
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin multiThread || { git rebase --abort || true; sleep 5; continue; }
+            MD5=$(tr -d ' \n\r' < jar/custom_spider.jar.md5)
+            sed -i -E "s#(custom_spider\.jar;md5;)[a-f0-9]{32}#\1${MD5}#g" json/index.json
+            git add json/index.json
+            git diff --cached --quiet || git commit -m 'update spider jar and json'
+            if git push origin HEAD:multiThread; then exit 0; fi
+            sleep 5
+          done
+          exit 1
