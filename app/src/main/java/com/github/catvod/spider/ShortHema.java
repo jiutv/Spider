@@ -274,31 +274,57 @@ public class ShortHema extends Spider {
         int classId = 0;
         if (map != null && map.containsKey("class")) {
             String value = map.get("class");
-            if (!TextUtils.isEmpty(value) && value.contains("@")) {
-                classId = Integer.parseInt(value.split("@")[0]);
+            if (!TextUtils.isEmpty(value)) {
+                // 兼容旧配置 "945@古装" 与新的纯 id
+                String id = value.contains("@") ? value.split("@")[0] : value;
+                try {
+                    classId = Integer.parseInt(id.trim());
+                } catch (Exception ignored) {
+                }
             }
         }
-        int page = Integer.parseInt(str2);
-
-        JSONObject body = new JSONObject();
-        body.put("recSwitch", true);
-        body.put("pageFlag", page > 1 ? String.valueOf(page - 1) : "");
-        body.put("theaterSubscriptSwitch", true);
-        body.put("channelGroupId", groupId);
-        if (classId > 0) {
-            body.put("channelId", classId);
+        int page = 1;
+        try {
+            page = Integer.parseInt(str2);
+        } catch (Exception ignored) {
+        }
+        if (page <= 0) {
+            page = 1;
         }
 
-        JSONObject root = portalRequest("/free-video-portal/portal/1125", body, false);
-        ArrayList<JSONObject> list = collectList(root);
-        boolean hasMore = root.optBoolean("hasMore", list.size() >= 18);
-        int nextPage = hasMore ? page + 1 : page;
+        // pageFlag 是游标：首页传空串，之后用上一页返回的 pageFlag 取下一页
+        String pageFlag = "";
+        ArrayList<JSONObject> list = new ArrayList<>();
+        boolean hasMore = true;
+        for (int i = 0; i < page && hasMore; i++) {
+            JSONObject body = new JSONObject();
+            body.put("recSwitch", true);
+            body.put("pageFlag", pageFlag);
+            body.put("theaterSubscriptSwitch", true);
+            body.put("channelGroupId", groupId);
+            if (classId > 0) {
+                body.put("channelId", classId);
+            }
+
+            JSONObject root = portalRequest("/free-video-portal/portal/1125", body, false);
+            ArrayList<JSONObject> current = collectList(root);
+            if (i == page - 1) {
+                list.addAll(current);
+            }
+            if (current.isEmpty()) {
+                hasMore = false;
+                break;
+            }
+            String next = root.optString("pageFlag");
+            hasMore = root.optBoolean("hasMore", !TextUtils.isEmpty(next)) && !TextUtils.isEmpty(next);
+            pageFlag = next;
+        }
 
         JSONObject result = new JSONObject();
         result.put("page", page);
-        result.put("pagecount", nextPage);
+        result.put("pagecount", hasMore ? page + 1 : page);
         result.put("limit", 18);
-        result.put("total", nextPage * 18);
+        result.put("total", (page + (hasMore ? 1 : 0)) * 18);
         result.put("list", new JSONArray(list));
         return result.toString();
     }
@@ -359,47 +385,52 @@ public class ShortHema extends Spider {
 
         JSONObject root = portalRequest("/free-video-portal/portal/1125", body, false);
         JSONArray groups = root.optJSONArray("channelGroupData");
-        ArrayList<JSONObject> categories = new ArrayList<>();
-        JSONArray recommendation = new JSONArray();
+        JSONArray categories = new JSONArray();
+        JSONObject filters = new JSONObject();
         if (groups != null) {
             for (int i = 0; i < groups.length(); i++) {
                 JSONObject group = groups.getJSONObject(i);
                 String groupId = String.valueOf(group.optInt("channelGroupId"));
                 String groupName = group.optString("channelGroupName");
-                if ("全部".equals(groupName)) {
+                if (TextUtils.isEmpty(groupName) || "全部".equals(groupName)) {
                     groupName = "推荐";
                 }
                 JSONObject category = new JSONObject();
                 category.put("type_id", groupId);
                 category.put("type_name", groupName);
-                categories.add(category);
+                categories.put(category);
 
-                JSONArray channelData = group.optJSONArray("channelData");
-                if (channelData != null && channelData.length() > 0) {
-                    JSONArray subList = new JSONArray();
-                    for (int j = 0; j < channelData.length(); j++) {
-                        JSONObject channel = channelData.getJSONObject(j);
-                        String channelId = String.valueOf(channel.optInt("channelId"));
-                        String channelName = channel.optString("channelName");
-                        JSONObject sub = new JSONObject();
-                        sub.put("name", channelName);
-                        sub.put("value", channelId + "@" + channelName);
-                        subList.put(sub);
-                    }
-                    JSONObject subGroup = new JSONObject();
-                    subGroup.put("type_id", groupId);
-                    subGroup.put("type_name", groupName);
-                    subGroup.put("list", subList);
-                    recommendation.put(subGroup);
+                // 子频道作为筛选条件：热播组有 10 个题材，排行榜组有 4 个榜单
+                JSONArray channels = group.optJSONArray("channelData");
+                if (channels == null || channels.length() == 0) {
+                    continue;
                 }
+                JSONArray values = new JSONArray();
+                values.put(new JSONObject().put("n", "全部").put("v", ""));
+                for (int j = 0; j < channels.length(); j++) {
+                    JSONObject channel = channels.getJSONObject(j);
+                    String name = channel.optString("channelName");
+                    if (TextUtils.isEmpty(name)) {
+                        continue;
+                    }
+                    values.put(new JSONObject()
+                            .put("n", name)
+                            .put("v", String.valueOf(channel.optInt("channelId"))));
+                }
+                JSONObject filterItem = new JSONObject();
+                filterItem.put("key", "class");
+                filterItem.put("name", "频道");
+                filterItem.put("value", values);
+                filters.put(groupId, new JSONArray().put(filterItem));
             }
         }
 
         JSONObject result = new JSONObject();
-        result.put("class", new JSONArray(categories));
-        if (recommendation.length() > 0) {
-            result.put("list", recommendation);
+        result.put("class", categories);
+        if (z && filters.length() > 0) {
+            result.put("filters", filters);
         }
+        result.put("list", new JSONArray(collectList(root)));
         return result.toString();
     }
 
@@ -456,9 +487,22 @@ public class ShortHema extends Spider {
     }
 
     public String searchContent(String str, boolean z) throws Exception {
+        return searchContent(str, z, "1");
+    }
+
+    public String searchContent(String str, boolean z, String pg) throws Exception {
+        int page = 1;
+        try {
+            page = Integer.parseInt(pg);
+        } catch (Exception ignored) {
+        }
+        if (page <= 0) {
+            page = 1;
+        }
+
         JSONObject body = new JSONObject();
         body.put("keyword", str == null ? "" : str.trim());
-        body.put("page", 1);
+        body.put("page", page);
         body.put("size", 15);
         body.put("hotWordType", 2);
 
