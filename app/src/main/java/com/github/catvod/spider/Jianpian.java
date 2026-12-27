@@ -49,7 +49,7 @@ public class Jianpian extends Spider {
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     private static final String CRYPTO_CONTENT_TYPE = "application/vnd.jp.encrypted+json";
 
-    /** 分类：接口用 kind 值 */
+    /** 分类：接口用 kind 值（服务端每页固定 20 条） */
     private static final String[][] KINDS = {
             {"movie", "电影"}, {"series", "电视剧"}, {"anime", "动漫"},
             {"variety", "综艺"}, {"documentary", "纪录片"}, {"sports", "体育"}
