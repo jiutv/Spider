@@ -53,15 +53,6 @@
       "filterable": 1
     },
     {
-      "key": "YunZhenXiang",
-      "name": "云帧享|秒播",
-      "type": 3,
-      "api": "csp_YunZhenXiang",
-      "searchable": 1,
-      "filterable": 0,
-      "ext": "{\"host\":\"https://js.trgfd.cn\",\"version\":\"2.8.0\"}"
-    },
-    {
       "key": "Zxzj",
       "name": "在线之家",
       "type": 3,
