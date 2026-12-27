@@ -17,7 +17,6 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,10 +48,10 @@ public class Jianpian extends Spider {
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     private static final String CRYPTO_CONTENT_TYPE = "application/vnd.jp.encrypted+json";
 
-    /** 分类：接口用 kind 值（服务端每页固定 20 条） */
+    /** 分类：与 App 首页一致，用 catalog 的 category_key */
     private static final String[][] KINDS = {
-            {"movie", "电影"}, {"series", "电视剧"}, {"anime", "动漫"},
-            {"variety", "综艺"}, {"documentary", "纪录片"}, {"sports", "体育"}
+            {"movie", "电影"}, {"series", "电视剧"}, {"anime", "动漫"}, {"variety", "综艺"},
+            {"documentary", "纪录片"}, {"short_drama", "短剧"}, {"sports", "体育"}
     };
 
     /** 设备身份：随机生成即可（接口 device_enrollment_required=false），一个进程内保持稳定 */
@@ -233,11 +232,11 @@ public class Jianpian extends Spider {
         return list;
     }
 
-    /** 目录：kind 为空取混合流；page>1 依赖上一页的 next_cursor；sort 可选 score/latest */
+    /** 目录：category 为空取混合热播流；sort 支持 popular/latest；page>1 依赖上一页的 next_cursor */
     private JSONObject catalog(String kind, int page, String sort) {
         String scope = (kind == null ? "" : kind) + ":" + (sort == null ? "" : sort);
-        StringBuilder path = new StringBuilder("/api/v1/catalog/works?limit=20");
-        if (!TextUtils.isEmpty(kind)) path.append("&kind=").append(kind);
+        StringBuilder path = new StringBuilder("/api/v1/catalog/works?page_size=30");
+        if (!TextUtils.isEmpty(kind)) path.append("&category=").append(kind);
         if (!TextUtils.isEmpty(sort)) path.append("&sort=").append(sort);
         if (page > 1) {
             String cursor = CURSOR.get(scope + ":" + (page - 1));
@@ -267,20 +266,10 @@ public class Jianpian extends Spider {
     public String homeContent(boolean filter) {
         ArrayList<Class> classes = new ArrayList<>();
         for (String[] kind : KINDS) classes.add(new Class(kind[0], kind[1]));
-        // 服务端每页固定 20 条（limit 无效），首页把高分流和几个主分类拼起来，避免只有 20 部
-        LinkedHashMap<String, Vod> merged = new LinkedHashMap<>();
-        collect(merged, catalog("", 1, "score"));
-        for (String kind : new String[]{"movie", "series", "anime", "variety"}) {
-            collect(merged, catalog(kind, 1, null));
-        }
-        return Result.string(classes, new ArrayList<>(merged.values()));
-    }
-
-    private void collect(LinkedHashMap<String, Vod> target, JSONObject data) {
-        if (data == null) return;
-        for (Vod vod : parseItems(data.optJSONArray("items"))) {
-            if (!target.containsKey(vod.getVodId())) target.put(vod.getVodId(), vod);
-        }
+        // 与 App 首页一致：混合热播流（sort=popular），30 条
+        JSONObject data = catalog("", 1, "popular");
+        List<Vod> list = data == null ? new ArrayList<>() : parseItems(data.optJSONArray("items"));
+        return Result.string(classes, list);
     }
 
     @Override
@@ -298,11 +287,11 @@ public class Jianpian extends Spider {
             if (!TextUtils.isEmpty(extend.get("kind"))) kind = extend.get("kind");
             if (!TextUtils.isEmpty(extend.get("sort"))) sort = extend.get("sort");
         }
-        JSONObject data = catalog(kind, page, sort);
+        JSONObject data = catalog(kind, page, sort == null ? "popular" : sort);
         List<Vod> list = data == null ? new ArrayList<>() : parseItems(data.optJSONArray("items"));
         boolean hasNext = data != null && !TextUtils.isEmpty(data.optString("next_cursor"))
                 && !"null".equals(data.optString("next_cursor"));
-        return Result.string(page, hasNext ? page + 1 : page, 20, 0, list);
+        return Result.string(page, hasNext ? page + 1 : page, 30, 0, list);
     }
 
     @Override
