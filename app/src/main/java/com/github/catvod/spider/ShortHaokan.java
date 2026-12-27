@@ -358,21 +358,73 @@ public class ShortHaokan extends Spider {
         return result.toString();
     }
 
+    private static ArrayList<JSONObject> CATALOG;
+    private static long CATALOG_TIME;
+
+    /**
+     * 好看短剧没有可直连的搜索接口（App 内搜索走百度 Wise H5，需签名），
+     * 所以这里把各标签的列表拉下来做本地目录，搜索时按片名匹配。
+     */
+    private static synchronized ArrayList<JSONObject> catalog() {
+        if (CATALOG != null && System.currentTimeMillis() - CATALOG_TIME < 30 * 60 * 1000L) {
+            return CATALOG;
+        }
+        ArrayList<JSONObject> all = new ArrayList<>();
+        ArrayList<String> seen = new ArrayList<>();
+        try {
+            String home = httpPostForm(BASE_URL + "/haokan/ui-feed/playletShelfFeed?osbranch=a0", form("from", "feed"), requestHeaders());
+            JSONArray tags = new JSONObject(home).getJSONObject("data").optJSONArray("playlet_tags");
+            for (int i = 0; tags != null && i < tags.length(); i++) {
+                String tagId = String.valueOf(tags.getJSONObject(i).optInt("tag_id"));
+                for (int pn = 1; pn <= 3; pn++) {
+                    HashMap<String, String> params = form("tag_id", tagId, "rn", "15");
+                    params.put("pn", String.valueOf(pn));
+                    JSONObject data;
+                    try {
+                        data = new JSONObject(httpPostForm(BASE_URL + "/haokan/ui-feed/playletTagsFeed?osbranch=a0", params, requestHeaders())).optJSONObject("data");
+                    } catch (Exception e) {
+                        break;
+                    }
+                    JSONArray list = data == null ? null : data.optJSONArray("list");
+                    if (list == null || list.length() == 0) {
+                        break;
+                    }
+                    JSONArray items = parseVodList(list);
+                    for (int j = 0; j < items.length(); j++) {
+                        JSONObject item = items.getJSONObject(j);
+                        String id = item.optString("vod_id");
+                        if (seen.contains(id)) {
+                            continue;
+                        }
+                        seen.add(id);
+                        all.add(item);
+                    }
+                    if (data.optInt("has_more", 0) != 1) {
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (!all.isEmpty()) {
+            CATALOG = all;
+            CATALOG_TIME = System.currentTimeMillis();
+        }
+        return all;
+    }
+
     public String searchContent(String str, String str2) throws JSONException {
-        ArrayList<JSONObject> resultList = new ArrayList<>();
-        String response = httpPostForm(BASE_URL + "/haokan/ui-interact/playlet/search/sugs?osbranch=a0", form("search_word", str), requestHeaders());
-        JSONArray results = new JSONObject(response).getJSONArray("data");
-        for (int i = 0; i < results.length(); i++) {
-            JSONObject result = results.getJSONObject(i);
-            JSONObject item = new JSONObject();
-            item.put("vod_id", result.getString("id"));
-            item.put("vod_name", result.getString("title"));
-            item.put("vod_pic", result.getString("cover_url"));
-            item.put("vod_remarks", result.getString("tag"));
-            resultList.add(item);
+        JSONArray resultList = new JSONArray();
+        String key = str == null ? "" : str.trim();
+        if (!TextUtils.isEmpty(key)) {
+            for (JSONObject item : catalog()) {
+                if (item.optString("vod_name").contains(key)) {
+                    resultList.put(item);
+                }
+            }
         }
         JSONObject wrapper = new JSONObject();
-        wrapper.put("list", new JSONArray(resultList));
+        wrapper.put("list", resultList);
         return wrapper.toString();
     }
 
