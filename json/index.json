@@ -1,5 +1,5 @@
 {
-  "spider": "https://ghproxy.net/https://raw.githubusercontent.com/jiutv/Spider/multiThread/jar/custom_spider.jar;md5;32f7bcb35d5329791db9a16d2f71ebfa",
+  "spider": "https://ghproxy.net/https://raw.githubusercontent.com/jiutv/Spider/multiThread/jar/custom_spider.jar;md5;8a399571a5aa68f9d3b33bb9990df0b2",
   "lives": [
     {
       "name": "电视直播",
